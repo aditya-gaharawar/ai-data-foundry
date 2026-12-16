@@ -68,6 +68,7 @@ import {
   WebhooksPage,
 } from "./settings";
 import { Button, ErrorNotice, Loading, Modal, useAction } from "./ui";
+import { Generation } from "./generation";
 import { TeacherStudio, SimulationStudio } from "./studios";
 import { ComputePage } from "./compute-page";
 import { EvaluationPage } from "./evaluation-page";
@@ -108,6 +109,7 @@ const navigation = [
     icon: FileText,
     group: "BUILD & MEASURE",
   },
+  { label: "Verified generation", href: "/generation", icon: Layers3 },
   { label: "Simulation Studio", href: "/simulations", icon: Box },
   { label: "Evaluations", href: "/evaluations", icon: ListChecks },
   { label: "Compute", href: "/compute", icon: Layers3 },
@@ -560,6 +562,7 @@ function Workspace({
   else if (path[0] === "runs")
     page = path[1] ? <RunDetail key={path[1]} id={path[1]} /> : <RunsPage />;
   else if (path[0] === "developers") page = <ApiDocsPage />;
+  else if (path[0] === "generation") page = <Generation key={organization.id} />;
   else if (path[0] === "teacher") page = <TeacherStudio />;
   else if (path[0] === "simulations") page = <SimulationStudio />;
   else if (path[0] === "compute") page = <ComputePage />;

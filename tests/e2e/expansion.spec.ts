@@ -787,3 +787,38 @@ test("All expansion pages are accessible and fit desktop, tablet, mobile, and 20
   ).toBeTruthy();
   await screenshot(page, "teacher-200-percent-dark");
 });
+
+test("Verified generation publishes exact quotas and reports coverage", async ({
+  page,
+}) => {
+  await signIn(page);
+  const data = await createDataset(page, "text", "Practice " + Date.now());
+  await page.goto("/generation");
+  await page
+    .getByLabel("Training dataset", { exact: true })
+    .selectOption(data.id);
+  await page.getByLabel("Sample count", { exact: true }).fill("12");
+  await page
+    .getByLabel("Seed", { exact: true })
+    .fill(String(Date.now() % 1000000));
+  await page
+    .getByRole("button", { name: "Save and estimate", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Generate verified samples", exact: true })
+    .click();
+  await expect(
+    page.getByText("12 verified · 0 repaired", { exact: true }),
+  ).toBeVisible({ timeout: 60000 });
+  await expect(page.getByLabel("addition samples")).toHaveAttribute(
+    "value",
+    "2",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  await screenshot(page, "verified-generation-mobile");
+});

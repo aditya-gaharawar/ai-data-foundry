@@ -2148,3 +2148,48 @@ pre {
     justify-content: flex-start;
   }
 }
+
+.gen-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.gen-controls, .gen-mix {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  margin: 0 0 16px;
+  border: none;
+  gap: 12px;
+}
+.gen-mix legend {
+  padding: 16px 0;
+  font-weight: 600;
+}
+.gen-mix label, .gen-result {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.gen-mix input, .gen-layout meter, .gen-controls select {
+  width: 100%;
+  min-width: 0;
+}
+.gen-layout meter::-webkit-meter-optimum-value {
+  background: var(--text);
+}
+.gen-mix input {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--strong-border);
+  padding: 7px;
+  border-radius: 5px;
+}
+.gen-layout aside { overflow-wrap: anywhere; }
+@media (max-width: 960px) {
+  .gen-layout { grid-template-columns: minmax(0, 1fr); }
+  .gen-mix label, .gen-result { grid-template-columns: 100px minmax(0, 1fr) 64px; gap: 6px; }
+}
