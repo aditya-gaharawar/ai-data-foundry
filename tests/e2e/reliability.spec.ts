@@ -216,3 +216,24 @@ test("proxy bounds both declared and chunked bodies without rejecting the exact 
   expect([401, 422]).toContain(exact.status());
   expect(exact.headers()["x-request-id"]).not.toMatch(/^req_proxy_/);
 });
+
+test("overview fits a phone and dataset search sends the settled term", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/overview");
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Recent runs" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Workspace usage" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.goto("/datasets");
+  const search = page.getByRole("textbox", { name: "Search datasets" });
+  await expect(search).toBeVisible();
+  const terms: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    const term = url.searchParams.get("q");
+    if (url.pathname === "/api/v1/datasets" && term) terms.push(term);
+  });
+  await search.pressSequentially("xyzzy123456");
+  await expect.poll(() => terms).toEqual(["xyzzy123456"]);
+});

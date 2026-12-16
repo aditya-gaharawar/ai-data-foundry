@@ -37,7 +37,7 @@ import type {
   Version,
 } from "@/lib/api";
 import { date, money, saveExport, shortId } from "@/lib/api";
-import { useResource, useWorkspace } from "./context";
+import { useDebouncedSearch, useResource, useWorkspace } from "./context";
 import { BoxEditor, PrivateImage } from "./annotation-image";
 import { SimulationSample } from "./simulation-sample";
 import type { Annotation } from "@/lib/curation";
@@ -61,111 +61,71 @@ export function OverviewPage({ onCreate }: { onCreate: () => void }) {
   const data = query.data;
   if (query.isPending) return <Loading />;
   if (!data) return <ErrorNotice error={query.error} />;
+  const canWrite = organization.scopes.includes("datasets:write");
   const stats = [
-    {
-      title: "Datasets",
-      value: data.counts.datasets,
-      icon: Database,
-      note: "In your organization",
-    },
-    {
-      title: "Published versions",
-      value: data.counts.versions,
-      icon: Layers3,
-      note: "Immutable & traceable",
-    },
-    {
-      title: "Workflow runs",
-      value: data.counts.runs,
-      icon: GitBranch,
-      note: "Across your workspace",
-    },
-    {
-      title: "Samples processed",
-      value: data.usage.meters.processed_samples || 0,
-      icon: FileCheck2,
-      note: "From durable checkpoints",
-    },
-  ];
+    ["Datasets", data.counts.datasets],
+    ["Published versions", data.counts.versions],
+    ["Workflow runs", data.counts.runs],
+    ["Samples processed", data.usage.meters.processed_samples ?? 0],
+  ] as const;
   return (
     <>
-      <PageHeader
-        title="Overview"
-        description="Your data, from source to training-ready."
-      >
-        {organization.scopes.includes("datasets:write") && (
+      <PageHeader title="Overview" description={organization.name}>
+        {canWrite && (
           <Button onClick={onCreate}>
             <Plus size={14} />
             Create dataset
           </Button>
         )}
       </PageHeader>
-      <div className="stats">
-        {stats.map((item) => (
-          <div className="stat" key={item.title}>
-            <div className="stat-title">
-              {item.title}
-              <item.icon size={15} />
-            </div>
-            <div className="stat-number">{item.value.toLocaleString()}</div>
-            <div className="stat-note">
-              {item.title === "Published versions" && (
-                <ShieldCheck size={11} className="positive-text" />
-              )}
-              {item.note}
-            </div>
+      <ErrorNotice error={query.error} />
+      <dl className="stats overview-stats">
+        {stats.map(([title, value]) => (
+          <div className="stat" key={title}>
+            <dt className="stat-title">{title}</dt>
+            <dd className="stat-number">{value.toLocaleString()}</dd>
           </div>
         ))}
-      </div>
+      </dl>
       <div className="overview-grid">
         <section>
           <div className="section-row">
-            <div>
-              <h2>Recent activity</h2>
-              <p>The latest work happening in your organization.</p>
-            </div>
+            <h2>Recent runs</h2>
             <TextLink href="/runs">View all runs</TextLink>
           </div>
           <div className="panel">
             {data.recent_runs.length ? (
-              <>
-                <div className="panel-heading">
-                  <h2>Workflow runs</h2>
-                  <span className="mono muted">
-                    {data.recent_runs.length} recent
-                  </span>
-                </div>
-                <div className="compact-list">
-                  {data.recent_runs.map((run) => (
-                    <Link key={run.id} href={`/runs/${run.id}`}>
-                      <span className="resource-icon">
-                        <GitBranch size={16} />
-                      </span>
-                      <div>
-                        <span className="mono">{shortId(run.id)}</span>
-                        <div className="cell-subtitle">
-                          {run.processed} / {run.sample_count} samples ·{" "}
-                          {date(run.created_at)}
-                        </div>
+              <div className="compact-list">
+                {data.recent_runs.map((run) => (
+                  <Link key={run.id} href={`/runs/${run.id}`}>
+                    <div>
+                      <span className="mono">{shortId(run.id)}</span>
+                      <div className="cell-subtitle">
+                        {run.processed.toLocaleString()} / {run.sample_count.toLocaleString()} samples
+                        {" · "}{date(run.created_at)}
                       </div>
-                      <Status value={run.status} />
-                    </Link>
-                  ))}
-                </div>
-                <div className="panel-footer">
-                  <ShieldCheck size={12} /> Every run keeps its own provenance
-                  and execution history.
-                </div>
-              </>
+                    </div>
+                    <Status value={run.status} />
+                  </Link>
+                ))}
+              </div>
             ) : (
               <Empty
                 icon={Activity}
-                title="Your next run starts here"
-                description="Create a dataset and connect a workflow. Your activity will appear as it happens."
+                title="No runs yet"
+                description={
+                  !canWrite
+                    ? "Runs will appear here when a workflow starts."
+                    : data.counts.datasets
+                      ? "Choose a dataset in the workflow editor to start a run."
+                      : "Create a dataset before configuring a workflow."
+                }
                 action={
-                  <Link href="/workflows/new" className="button secondary">
-                    Build a workflow <ArrowUpRight size={13} />
-                  </Link>
+                  canWrite && data.counts.datasets > 0 && (
+                    <Link href="/workflows/new" className="button secondary">
+                      Build a workflow <ArrowUpRight size={13} />
+                    </Link>
+                  )
                 }
               />
             )}
@@ -173,71 +133,25 @@ export function OverviewPage({ onCreate }: { onCreate: () => void }) {
         </section>
         <section>
           <div className="section-row">
-            <h2>Execution environment</h2>
+            <h2>Workspace usage</h2>
           </div>
-          <div className="panel worker-card">
-            <div className="worker-icon">
-              <Cpu size={22} strokeWidth={1.4} />
+          <div className="panel usage-summary">
+            <div className="panel-heading">
+              Local CPU worker <Status value={data.worker} />
             </div>
-            <Status value={data.worker} />
-            <h3>Local CPU worker</h3>
-            <p>
-              A private execution environment for reproducible text data and
-              validation.
-            </p>
-            <div className="subtle-rule" />
             <dl className="key-values">
-              <dt>Engine</dt>
-              <dd>deterministic.text</dd>
-              <dt>External spend</dt>
-              <dd>{money(data.usage.external_cost_usd)}</dd>
+              <dt>Budget</dt>
+              <dd>{money(data.usage.budget_usd)}</dd>
+              <dt>Reserved</dt>
+              <dd>{money(data.usage.reserved_usd)}</dd>
               <dt>Internal usage</dt>
               <dd>{money(data.usage.internal_spent_usd)}</dd>
+              <dt>External spend</dt>
+              <dd>{money(data.usage.external_cost_usd)}</dd>
             </dl>
           </div>
         </section>
       </div>
-      <section className="workflow-intro">
-        <div className="eyebrow">A BETTER DATA LIFECYCLE</div>
-        <h2>From an idea to an immutable dataset.</h2>
-        <p>
-          Build once. Validate every sample. Know exactly what you trained on.
-        </p>
-        <div className="journey">
-          {[
-            {
-              n: "01",
-              title: "Give your data a home",
-              text: "Create a dataset and declare your source rights.",
-              href: "/datasets",
-              done: data.counts.datasets > 0,
-            },
-            {
-              n: "02",
-              title: "Make the process repeatable",
-              text: "Connect a source, quality gates, and a publisher.",
-              href: "/workflows",
-              done: data.counts.runs > 0,
-            },
-            {
-              n: "03",
-              title: "Ship with confidence",
-              text: "Inspect provenance and export a verified version.",
-              href: "/runs",
-              done: data.counts.versions > 0,
-            },
-          ].map((item) => (
-            <Link className="journey-item" key={item.n} href={item.href}>
-              <div className="journey-number">
-                {item.n}
-                {item.done ? <Check size={12} /> : <ArrowUpRight size={13} />}
-              </div>
-              <h3>{item.title}</h3>
-              <p>{item.text}</p>
-            </Link>
-          ))}
-        </div>
-      </section>
     </>
   );
 }
@@ -246,14 +160,17 @@ export function DatasetsPage({ onCreate }: { onCreate: () => void }) {
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
   const { project, organization } = useWorkspace();
+  const term = useDebouncedSearch(search);
   const query = useResource<Page<Dataset>>(
-    `/datasets?limit=15&q=${encodeURIComponent(search)}${project ? `&project_id=${project}` : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    `/datasets?limit=15&q=${encodeURIComponent(term)}${project ? `&project_id=${project}` : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    false,
+    term === search && Boolean(project),
   );
   return (
     <>
       <PageHeader
         title="Datasets"
-        description="A single source of truth for your training data."
+        description="Sources, quality reports and published versions for this project."
       >
         {organization.scopes.includes("datasets:write") && (
           <Button onClick={onCreate}>
@@ -275,22 +192,19 @@ export function DatasetsPage({ onCreate }: { onCreate: () => void }) {
             }}
           />
         </div>
-        <span className="muted" style={{ fontSize: 11 }}>
-          Text datasets · JSONL
-        </span>
       </div>
-      <ErrorNotice error={query.error} />
-      {query.isPending ? (
+      <ErrorNotice error={term === search ? query.error : null} />
+      {term !== search || query.isPending ? (
         <Loading />
-      ) : !query.data?.items.length ? (
+      ) : !query.data ? null : !query.data.items.length ? (
         <div className="panel">
           <Empty
             icon={Database}
-            title={search ? "No matching datasets" : "A home for every dataset"}
+            title={search ? "No matching datasets" : "No datasets in this project"}
             description={
               search
                 ? "Try a different name or clear the search."
-                : "Keep your sources, samples, quality reports, and versions together."
+                : "New datasets will appear here."
             }
             action={
               !search && organization.scopes.includes("datasets:write") ? (
@@ -1029,6 +943,7 @@ export function QualityPanel({ report }: { report: Quality }) {
 }
 
 export function RunsPage() {
+  const { organization } = useWorkspace();
   const [status, setStatus] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
   const query = useResource<Page<Run>>(
@@ -1039,7 +954,7 @@ export function RunsPage() {
     <>
       <PageHeader
         title="Runs"
-        description="Watch your data take shape. Every step, accounted for."
+        description="Filter workflow executions by status and inspect their logs."
       >
         <Link href="/workflows" className="button secondary">
           <GitBranch size={14} />
@@ -1077,16 +992,22 @@ export function RunsPage() {
       <ErrorNotice error={query.error} />
       {query.isPending ? (
         <Loading />
-      ) : !query.data?.items.length ? (
+      ) : !query.data ? null : !query.data.items.length ? (
         <div className="panel">
           <Empty
             icon={Activity}
-            title="No runs here yet"
-            description="Launch a workflow to generate or process a dataset."
+            title={status ? "No matching runs" : "No runs yet"}
+            description={
+              status
+                ? "Clear the status filter to see all runs."
+                : "Runs will appear here when a workflow starts."
+            }
             action={
-              <Link className="button secondary" href="/workflows/new">
-                Build a workflow <ArrowUpRight size={13} />
-              </Link>
+              !status && organization.scopes.includes("datasets:write") && (
+                <Link className="button secondary" href="/workflows/new">
+                  Build a workflow <ArrowUpRight size={13} />
+                </Link>
+              )
             }
           />
         </div>

@@ -43,7 +43,7 @@ import type {
   SessionInfo,
 } from "@/lib/api";
 import { ApiError, request } from "@/lib/api";
-import { WorkspaceContext, useWorkspace } from "./context";
+import { WorkspaceContext, useDebouncedSearch, useWorkspace } from "./context";
 import {
   DatasetDetail,
   DatasetsPage,
@@ -282,27 +282,7 @@ function LoginPage() {
   const queryClient = useQueryClient();
   const router = useRouter();
   return (
-    <div className="login-page">
-      <div className="login-art">
-        <Brand />
-        <div className="login-message">
-          <div className="eyebrow">AI DATA FOUNDRY</div>
-          <h1>
-            Good models start
-            <br />
-            with better data.
-          </h1>
-          <p>
-            One workspace to create, validate, and version the data behind your
-            next breakthrough.
-          </p>
-          <div className="detail-meta" style={{ marginTop: 28 }}>
-            <ShieldCheck size={15} /> Governed by design. Traceable at every
-            step.
-          </div>
-        </div>
-        <div className="login-foot">From source to training-ready.</div>
-      </div>
+    <main className="login-page">
       <div className="login-form-wrap">
         <form
           className="login-form"
@@ -321,12 +301,9 @@ function LoginPage() {
             }
           }}
         >
-          <div className="mobile-brand">
-            <Brand />
-          </div>
-          <div className="eyebrow">YOUR DATA WORKSPACE</div>
+          <Brand />
           <h1>Welcome to Foundry</h1>
-          <p>Sign in to build something worth training on.</p>
+          <p>Sign in with your workspace account.</p>
           <label className="field">
             <span>Email address</span>
             <input
@@ -363,7 +340,7 @@ function LoginPage() {
           </div>
         </form>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -409,10 +386,12 @@ function Workspace({
   );
   const projects = useQuery({
     queryKey: [organization.id, "/projects"],
-    queryFn: () => call<Page<Project>>("/projects"),
+    queryFn: ({ signal }) => call<Page<Project>>("/projects", { signal }),
   });
   useEffect(() => {
-    if (
+    if (projects.data && !projects.data.items.length) {
+      setProject("");
+    } else if (
       projects.data?.items.length &&
       !projects.data.items.some((item) => item.id === project)
     ) {
@@ -439,6 +418,9 @@ function Workspace({
       }
       if (
         event.key === "?" &&
+        !event.defaultPrevented &&
+        !(event.target instanceof HTMLElement && event.target.isContentEditable) &&
+        !(event.target instanceof HTMLSelectElement) &&
         !(event.target instanceof HTMLInputElement) &&
         !(event.target instanceof HTMLTextAreaElement)
       ) {
@@ -557,8 +539,12 @@ function Workspace({
   else if (path[0] === "datasets")
     page = path[1] ? (
       <DatasetDetail id={path[1]} />
+    ) : projects.isPending ? (
+      <Loading />
+    ) : !projects.data ? null : !projects.data.items.length ? (
+      <h1>No projects available</h1>
     ) : (
-      <DatasetsPage onCreate={() => setCreate(true)} />
+      <DatasetsPage key={project} onCreate={() => setCreate(true)} />
     );
   else if (path[0] === "curation")
     page =
@@ -694,7 +680,7 @@ function Workspace({
                   <Moon size={15} />
                 )}
               </button>
-              <span className="local-badge">LOCAL · DEMO DATA</span>
+              {session.demo_data && <span className="local-badge">LOCAL · DEMO DATA</span>}
             </div>
           </header>
           <main className="content" id="main-content">
@@ -781,13 +767,16 @@ function CreateDataset({
   const [rights, setRights] = useState(false);
   const [modality, setModality] = useState("text");
   const [selected, setSelected] = useState("");
+  const targetProject = projects.some((item) => item.id === selected)
+    ? selected
+    : project;
   const action = useAction();
   return (
     <Modal
       open={open}
       setOpen={setOpen}
       title="Create a dataset"
-      description="A versioned home for your training data."
+      description="Set the name, modality and source rights."
     >
       <form
         onSubmit={async (event) => {
@@ -798,7 +787,7 @@ function CreateDataset({
               body: {
                 name,
                 description,
-                project_id: selected || project,
+                project_id: targetProject,
                 modality,
                 policy: {
                   origin: "local",
@@ -812,6 +801,8 @@ function CreateDataset({
             setOpen(false);
             setName("");
             setDescription("");
+            setSelected("");
+            setModality("text");
             setRights(false);
             queryClient.invalidateQueries();
             toast("Dataset created.");
@@ -844,7 +835,7 @@ function CreateDataset({
           <label className="field">
             <span>Project</span>
             <select
-              value={selected || project}
+              value={targetProject}
               onChange={(event) => setSelected(event.target.value)}
               required
             >
@@ -891,7 +882,7 @@ function CreateDataset({
           <Button
             type="submit"
             busy={action.busy}
-            disabled={!project || !rights}
+            disabled={!targetProject || !rights}
           >
             <Plus size={14} />
             Create dataset
@@ -913,11 +904,13 @@ function CommandPalette({
 }) {
   const { call, organization } = useWorkspace();
   const [search, setSearch] = useState("");
+  const term = useDebouncedSearch(search);
+  const ready = open && term === search && term.length > 1;
   const data = useQuery({
-    queryKey: [organization.id, "command", search],
-    queryFn: () =>
-      call<Page<Dataset>>(`/datasets?q=${encodeURIComponent(search)}&limit=5`),
-    enabled: open && search.length > 1,
+    queryKey: [organization.id, "command", term],
+    queryFn: ({ signal }) =>
+      call<Page<Dataset>>(`/datasets?q=${encodeURIComponent(term)}&limit=5`, { signal }),
+    enabled: ready,
   });
   return (
     <Modal
@@ -930,7 +923,7 @@ function CommandPalette({
         className="command-input"
         autoFocus
         aria-label="Search pages and datasets"
-        placeholder="Where would you like to go?"
+        placeholder="Search pages and datasets"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
@@ -950,7 +943,7 @@ function CommandPalette({
               <small>Page</small>
             </Link>
           ))}
-        {data.data?.items.map((item) => (
+        {ready && data.data?.items.map((item) => (
           <Link
             key={item.id}
             href={`/datasets/${item.id}`}
@@ -961,7 +954,7 @@ function CommandPalette({
             <small>Dataset</small>
           </Link>
         ))}
-        <ErrorNotice error={data.error} />
+        {ready && <ErrorNotice error={data.error} />}
       </div>
       <p className="keyboard-hint">
         Tab to move · Enter to open · Escape to close

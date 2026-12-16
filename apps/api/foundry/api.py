@@ -572,12 +572,17 @@ def datasets(
         get(db, Project, project_id, p.organization_id)
         extra.append(Dataset.project_id == project_id)
     result = page(db, Dataset, p, limit, cursor, extra)
-    for value in result["items"]:
-        value["versions_count"] = db.scalar(
-            select(func.count())
-            .select_from(Version)
-            .where(Version.dataset_id == value["id"], Version.organization_id == p.organization_id)
+    ids = [item["id"] for item in result["items"]]
+    if ids:
+        counts = dict(
+            db.execute(
+                select(Version.dataset_id, func.count())
+                .where(Version.organization_id == p.organization_id, Version.dataset_id.in_(ids))
+                .group_by(Version.dataset_id)
+            ).all()
         )
+        for item in result["items"]:
+            item["versions_count"] = counts.get(item["id"], 0)
     return result
 
 
@@ -817,17 +822,19 @@ def validate_recipe(body: dict, p: Auth):
 def recipes(p: Auth, db: DB, limit: int = Query(25, ge=1, le=100), cursor: str | None = None):
     p.require("datasets:read")
     result = page(db, Recipe, p, limit, cursor)
-    for row in result["items"]:
-        row["revisions"] = [
-            public(rev)
-            for rev in db.scalars(
-                select(RecipeRevision)
-                .where(
-                    RecipeRevision.recipe_id == row["id"], RecipeRevision.organization_id == p.organization_id
-                )
-                .order_by(RecipeRevision.created_at.desc())
+    by_id = {item["id"]: item for item in result["items"]}
+    for item in by_id.values():
+        item["revisions"] = []
+    if by_id:
+        revisions = db.scalars(
+            select(RecipeRevision)
+            .where(
+                RecipeRevision.organization_id == p.organization_id, RecipeRevision.recipe_id.in_(list(by_id))
             )
-        ]
+            .order_by(RecipeRevision.created_at.desc(), RecipeRevision.id.desc())
+        )
+        for revision in revisions:
+            by_id[revision.recipe_id]["revisions"].append(public(revision))
     return result
 
 
@@ -844,7 +851,7 @@ def recipe(recipe_id: str, p: Auth, db: DB):
                 .where(
                     RecipeRevision.recipe_id == record.id, RecipeRevision.organization_id == p.organization_id
                 )
-                .order_by(RecipeRevision.created_at.desc())
+                .order_by(RecipeRevision.created_at.desc(), RecipeRevision.id.desc())
             )
         ],
     }

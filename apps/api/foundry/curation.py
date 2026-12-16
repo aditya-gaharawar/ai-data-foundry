@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 import zipfile
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Literal
 
 from jsonschema import Draft202012Validator
@@ -160,29 +160,43 @@ def duplicate_analysis(samples: list[dict], modality: str, config: dict) -> dict
     profile = ProfileConfig.model_validate(config)
     representatives, exact, near = [], {}, {}
     seen = {}
-    fingerprints = []
+    fingerprints = {}
+    postings = defaultdict(list)
     for index, sample in enumerate(samples):
         payload = sample["payload"]
         key = payload["image"]["artifact"]["sha256"] if modality == "image" else digest(canonical(payload))
-        fingerprint = int(payload["image"]["dhash"], 16) if modality == "image" else text_shingles(payload)
-        fingerprints.append(fingerprint)
         if key in seen:
             exact[index] = seen[key]
             continue
         seen[key] = index
-        for previous in representatives:
-            if modality == "image":
-                similar = (fingerprint ^ fingerprints[previous]).bit_count() <= profile.image_hamming_distance
+        if modality == "image":
+            fingerprint = int(payload["image"]["dhash"], 16)
+            for previous in representatives:
+                if (fingerprint ^ fingerprints[previous]).bit_count() <= profile.image_hamming_distance:
+                    near[index] = previous
+                    break
             else:
-                other = fingerprints[previous]
-                similar = (
-                    len(fingerprint & other) / max(1, len(fingerprint | other)) >= profile.text_similarity
-                )
-            if similar:
+                fingerprints[index] = fingerprint
+                representatives.append(index)
+            continue
+
+        tokens = text_shingles(payload)
+        # Jaccard >= 0.5 requires at least half of each set to overlap. Under a
+        # shared ordering the first common token must be in both prefixes.
+        prefix = sorted(tokens)[: len(tokens) // 2 + 1]
+        candidates = {i for token in prefix for i in postings.get(token, ())}
+        for previous in sorted(candidates):
+            other = fingerprints[previous]
+            if min(len(tokens), len(other)) / max(len(tokens), len(other)) < profile.text_similarity:
+                continue
+            overlap = len(tokens & other)
+            if overlap / (len(tokens) + len(other) - overlap) >= profile.text_similarity:
                 near[index] = previous
                 break
-        if index not in near:
-            representatives.append(index)
+        else:
+            fingerprints[index] = tokens
+            for token in prefix:
+                postings[token].append(index)
     excluded = {}
     if profile.dedupe in {"exact", "near"}:
         excluded.update(
@@ -288,7 +302,9 @@ def evaluate_curation(db, curation) -> tuple[dict, list[dict], list[dict]]:
                     "annotation_task_id": task.id,
                 }
             )
+    reviews_by_task = defaultdict(list)
     for review in reviews:
+        reviews_by_task[review.task_id].append(review)
         history.append(
             {
                 "id": review.id,
@@ -343,7 +359,7 @@ def evaluate_curation(db, curation) -> tuple[dict, list[dict], list[dict]]:
         reasons.append("Complete every data card field before publication approval.")
     if target.policy.get("allowed_training_use") is not True or target.archived:
         reasons.append("The dataset must be active with declared source-use rights.")
-    current_votes = [latest_votes([r for r in reviews if r.task_id == task.id], task.round) for task in tasks]
+    current_votes = [latest_votes(reviews_by_task[task.id], task.round) for task in tasks]
     paired = [votes for votes in current_votes if len(votes) == 2]
     agreements = sum(
         canonical((v[0].decision, v[0].annotation)) == canonical((v[1].decision, v[1].annotation))

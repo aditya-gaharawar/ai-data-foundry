@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ApiCall, Organization, Project, SessionInfo } from "@/lib/api";
 
@@ -21,8 +21,17 @@ export function useResource<T>(path: string, poll = false, enabled = true) {
   const { call, organization } = useWorkspace();
   return useQuery({
     queryKey: [organization.id, path],
-    queryFn: () => call<T>(path),
+    queryFn: ({ signal }) => call<T>(path, { signal }),
     enabled,
     refetchInterval: poll ? 2000 : false,
   });
+}
+
+export function useDebouncedSearch(value: string) {
+  const [term, setTerm] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(value), 200);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return term;
 }

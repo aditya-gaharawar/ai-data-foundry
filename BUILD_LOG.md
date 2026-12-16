@@ -277,3 +277,28 @@ GitHub publication completed after the user created the private repository and
 granted access. Verified the repository was empty and private, then pushed the
 audited history to main at https://github.com/aditya-gaharawar/ai-data-foundry.
 CI remains manually triggered; no deployment was performed.
+
+## List queries, curation and console follow-up
+
+Base commit e59b234. Batched page enrichment preserves the page's tenant and ID
+scope. For a nonempty page of N entries, the page and enrichment use two SQL
+statements instead of N + 1, excluding permission and project checks. This is a
+source-level count. No database timing or end-to-end speed ratio was measured.
+
+Text deduplication indexes sorted trigram prefixes and verifies candidates in
+input order. The prefix bound depends on the profile minimum of 0.5. Sets with
+many shared prefixes can still produce quadratic candidate counts. Review
+history is grouped once. Login and overview are simpler, search waits 200 ms
+for typing to stop, and project changes reset dataset pagination.
+
+Checks performed outside the application in an isolated JavaScript runtime
+- Enumerated all 261,121 ordered pairs of nonempty subsets of nine tokens.
+  All 62,701 pairs with Jaccard similarity at least 0.5 shared a prefix token.
+- Exercised the search hook with stubbed state, effects and timers. Eleven
+  rapid characters produced one settled update. No browser was involved.
+
+The execution environment failed during provisioning. No shell exit codes,
+screenshots or application-level checks are available. CI is manual. Pending
+checks include make lint, make test, make test-integration, make test-security,
+make test-e2e, make smoke, pnpm build and the curation benchmark on both commits.
+No deployment or external provider work was performed.
