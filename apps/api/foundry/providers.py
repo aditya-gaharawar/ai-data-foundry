@@ -2,11 +2,6 @@
 
 import importlib.util
 import json
-import os
-import subprocess
-import sys
-import tempfile
-import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -135,64 +130,13 @@ def require_provider(record, expected):
         )
 
 
-def infer_local(config: dict, heartbeat, cancelled):
+def infer_local(config, heartbeat, cancelled, tenant):
+    from .inference_pool import pool
+
     model = local_model()
     if not model:
         raise Problem(409, "PROVIDER_NOT_READY", "The pinned local inference runtime is unavailable.")
-    with tempfile.TemporaryDirectory(prefix="foundry-inference-") as directory:
-        base = Path(directory)
-        request_path, output_path = base / "request.json", base / "output.json"
-        request_path.write_text(json.dumps({**config, "model_path": str(Path(model["path"]).resolve())}))
-        request_path.chmod(0o600)
-        log_path = base / "runtime.log"
-        with log_path.open("wb") as log:
-            process = subprocess.Popen(
-                [sys.executable, "-m", "foundry.inference_runtime", str(request_path), str(output_path)],
-                stdout=log,
-                stderr=log,
-                start_new_session=True,
-                env={
-                    "PATH": os.environ.get("PATH", ""),
-                    "LANG": "C.UTF-8",
-                    "OMP_NUM_THREADS": "2",
-                    "OPENBLAS_NUM_THREADS": "2",
-                },
-            )
-            started = time.monotonic()
-            try:
-                while process.poll() is None:
-                    heartbeat()
-                    if cancelled():
-                        raise Problem(
-                            409, "CANCELLED", "Local inference cancelled before another output was accepted."
-                        )
-                    if time.monotonic() - started > 300:
-                        raise Problem(
-                            422, "PROVIDER_TIMEOUT", "Local model inference exceeded its five-minute limit."
-                        )
-                    time.sleep(0.25)
-                if process.returncode == 42:
-                    raise Problem(422, "PROVIDER_OUTPUT_INVALID", "The model returned an empty field.")
-                if process.returncode == 43:
-                    raise Problem(422, "PROVIDER_OUTPUT_INVALID", "Generated JSON failed validation.")
-                if process.returncode != 0 or not output_path.exists():
-                    raise Problem(
-                        422,
-                        "PROVIDER_OUTPUT_INVALID",
-                        f"Local inference exited with code {process.returncode}. No version was published.",
-                    )
-                result = json.loads(output_path.read_text())
-                result["model"] = {key: value for key, value in model.items() if key != "path"}
-                result["duration_ms"] = round((time.monotonic() - started) * 1000)
-                return result
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, __import__("signal").SIGTERM)
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, __import__("signal").SIGKILL)
-                        process.wait()
+    return pool.generate(tenant, model, config, heartbeat, cancelled)
 
 
 def register(app):

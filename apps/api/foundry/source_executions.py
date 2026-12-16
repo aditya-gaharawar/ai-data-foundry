@@ -55,7 +55,7 @@ def prepare_source(run_id, organization_id, node, heartbeat):
                 raise Problem(404, "NOT_FOUND", "Provider connection not found.")
             require_provider(provider, "structured_text" if node["type"] == "teacher" else "image")
             rights, provider_id = provider.rights, provider.id
-        result = infer_local(config, heartbeat, cancelled)
+        result = infer_local(config, heartbeat, cancelled, organization_id)
         prepared = {
             "samples": [
                 {"payload": sample, "review_status": "UNREVIEWED_MODEL"} for sample in result["samples"]
@@ -67,6 +67,7 @@ def prepare_source(run_id, organization_id, node, heartbeat):
                 "rights": rights,
                 "usage": result["usage"],
                 "duration_ms": result["duration_ms"],
+                "worker_reused": result["worker_reused"],
                 "instructions_sha256": digest(config["instructions"]),
                 "verification": "JSON schema only; not factual accuracy",
                 "external_cost_usd": 0,

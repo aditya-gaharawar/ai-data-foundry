@@ -5,11 +5,10 @@ import sys
 from pathlib import Path
 
 
-def main():
+def generate(request, llm):
     from jsonschema import Draft202012Validator
     from llama_cpp import Llama
 
-    request = json.loads(Path(sys.argv[1]).read_text())
     schema = {
         "type": "object",
         "properties": {
@@ -19,15 +18,19 @@ def main():
         "required": ["prompt", "response"],
         "additionalProperties": False,
     }
-    llm = Llama(
-        model_path=request["model_path"],
-        n_ctx=2048,
-        n_threads=2,
-        n_gpu_layers=0,
-        chat_format="chatml",
-        verbose=False,
-        seed=request["seed"],
-    )
+    if llm is None:
+        llm = Llama(
+            model_path=request["model_path"],
+            n_ctx=2048,
+            n_threads=2,
+            n_gpu_layers=0,
+            chat_format="chatml",
+            verbose=False,
+            seed=request["seed"],
+        )
+    else:
+        llm.reset()
+        llm.set_seed(request["seed"])
     # The optional wrapper depends on diskcache, which has an unfixed pickle
     # advisory. Never configure/read a disk cache or accept cache paths.
     if llm.cache is not None:
@@ -74,7 +77,18 @@ def main():
         if not validator.is_valid(value) or usage["completion_tokens"] - before > budget:
             raise SystemExit(43)
         samples.append(value)
-    Path(sys.argv[2]).write_text(json.dumps({"samples": samples, "usage": usage}))
+    return llm, {"samples": samples, "usage": usage}
+
+
+def main():
+    llm = None
+    for line in sys.stdin:
+        request = json.loads(line)
+        llm, result = generate(request, llm)
+        output = Path(request["output"])
+        temporary = output.with_suffix(".partial")
+        temporary.write_text(json.dumps(result))
+        temporary.replace(output)
 
 
 if __name__ == "__main__":
