@@ -31,8 +31,7 @@ def generate(request, llm):
     else:
         llm.reset()
         llm.set_seed(request["seed"])
-    # The optional wrapper depends on diskcache, which has an unfixed pickle
-    # advisory. Never configure/read a disk cache or accept cache paths.
+    # Keep user data out of persistent caches across tenants.
     if llm.cache is not None:
         raise RuntimeError("Disk-backed or user-supplied model caches are forbidden.")
     samples = []

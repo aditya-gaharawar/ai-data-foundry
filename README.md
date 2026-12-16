@@ -261,8 +261,8 @@ Escalate any required data restore for explicit approval.
   limits; full safety/compliance or scientific model-quality claims are not made.
 - Local metadata/object recovery and a bounded read load test; staging,
   independent pentest, production SLA and deployment are unverified.
-- The optional model wrapper retains an unfixed diskcache advisory; disk caching
-  is refused. Cryptography/Pillow updates and actual scans are recorded in evidence.
+- The optional model runtime pins DiskCache 5.6.4 and refuses configured caches.
+  The security scan fails on any reported Python or npm advisory.
 - No paid calls, external compute provisioning or production deployment.
 
 See `docs/decisions/`, `docs/runbooks/local-operations.md` and the handoff phase

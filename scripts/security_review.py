@@ -60,15 +60,7 @@ def main():
             indent=2,
         )
     )
-    # Review the sole known unfixed optional transitive advisory narrowly. A new
-    # ID/package fails this gate until investigated; do not blanket allow pickle.
-    reviewed = {"GHSA-w8v5-vhqr-4h9v", "PYSEC-2026-2447"}
-    unresolved = [
-        item
-        for finding in findings
-        for item in finding["vulnerabilities"]
-        if finding["package"].lower() != "diskcache" or item["id"] not in reviewed
-    ]
+    unresolved = [item for finding in findings for item in finding["vulnerabilities"]]
     runtime = Path("apps/api/foundry/inference_runtime.py").read_text()
     no_cache_configuration = (
         "if llm.cache is not None:" in runtime
@@ -103,19 +95,10 @@ def main():
             "source_files_with_private_values": matches,
             "disk_cache_unconfigured_and_refused": no_cache_configuration,
         },
-        "reviewed_residuals": [
-            {
-                "package": item["package"],
-                "version": item["version"],
-                "advisory_ids": [v["id"] for v in item["vulnerabilities"]],
-                "assessment": "Optional local llama.cpp wrapper imports diskcache but no disk cache is instantiated; no cache paths or pickle data are accepted; native child refuses a configured cache. Unfixed upstream advisory remains in the installed optional dependency. Remove/replace it before production.",
-            }
-            for item in findings
-            if item["package"].lower() == "diskcache"
-        ],
+        "reviewed_residuals": [],
         "remediated": {"cryptography": "50.0.2", "pillow": "13.0.0"},
         "identifier_classification": "The documented development S3 access-key ID is a public username, not signing key material. Actual S3 secrets, application secrets and passwords are scanned as private values.",
-        "limits": "Local dependency and source review only; no independent penetration test, native binary audit, container OS scan or compliance certification. The optional diskcache advisory remains a production blocker.",
+        "limits": "Local dependency and source review only; no independent penetration test, native binary audit, container OS scan or compliance certification.",
     }
     save_proof("security", report)
     return 0 if passed else 1
