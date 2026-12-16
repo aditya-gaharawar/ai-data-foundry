@@ -68,3 +68,9 @@ The additional templates help on some slices and regress on others. Keep the def
 After `make local-model`, run `uv run --no-sync python scripts/benchmark_answers.py`. This runs the verified local model on 54 questions with greedy decoding and a 16-token limit. Only canonical integer answers after trimming whitespace receive credit. Invalid formats, extra explanations and empty replies count as failures. The report separates invalid outputs from incorrect numbers. CI logs this diagnostic without requiring a minimum score. It measures the existing model without training or deterministic answer repair. It cannot demonstrate that training on either dataset improves reasoning.
 
 The second pass repeats the same questions with a grammar restricted to canonical unsigned integers of up to 12 digits. The grammar receives no target values. CI fails if constrained decoding emits invalid output. Compare exact scores separately because enforcing a numeric format changes the decoding distribution and can force guesses.
+
+### Stable dataset partitions
+
+Add `--split train`, `--split validation` or `--split test` to any training conversion command. Use a fresh directory for each. The default exports all rows. The same normalized problem identity always maps to the same partition across languages, templates, versions, order and formats. SHA-256 modulo 100 assigns buckets 0–79 to training, 80–89 to validation and 90–99 to testing. Counts are approximate. Empty splits fail explicitly. Every source row is still checked before publication, including rows outside the requested split. Unknown paraphrases and equivalent problems across different task families require separate review.
+
+Run `uv run --with pyarrow==26.0.1 python scripts/check_parquet.py` to exercise all four formats across one-record shards.

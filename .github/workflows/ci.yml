@@ -43,6 +43,8 @@ jobs:
         if: success() || failure()
       - run: pnpm build
         if: success() || failure()
+      - name: Check all Parquet training formats
+        run: uv run --with pyarrow==26.0.1 python scripts/check_parquet.py
       - name: Compare equal-size training curricula
         run: uv run python scripts/benchmark_generation.py
       - name: Compare matched wording distributions

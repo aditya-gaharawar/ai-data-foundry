@@ -320,3 +320,9 @@ GitHub Actions run 49733458707, static job 153204806521 on df7b9e6
   archive root handling and host CA mount portability. Consult the exact head
   run for final service, browser and container status. No staging or production
   sign-off is implied.
+
+## Training integrity and dependency review
+
+On production/generation-studio, updated only DiskCache in uv.lock and removed two advisory exceptions. The runtime still refuses caches. Added optional deterministic problem splits, payload checksum and identity checks, consistent Parquet reward schemas and an Arrow round-trip check in CI. No API route or model change.
+
+Local checks exited 0 for uv lock --check --offline, Ruff on changed Python files, PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_generation.py tests/test_training.py (18 passed) and PYTHONPATH=apps/api python scripts/check_parquet.py (four formats, eight shards each). GitHub Actions 49764187447 covers the dependency change. Consult the current head workflow for the full stack status. No deployment or external inference.
