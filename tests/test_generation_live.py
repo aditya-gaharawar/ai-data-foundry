@@ -68,3 +68,29 @@ def test_local_critic_records_evidence(owners):
     assert source["critic"]["same_weights"] and source["critic"]["usage"]["completion_tokens"] > 0
     sample = owner.get(f"/v1/datasets/{data['id']}/samples").json()["items"][0]
     assert sample["payload"]["critic_note"] and sample["review_status"] == "UNREVIEWED_MODEL"
+
+
+@pytest.mark.integration
+def test_drop_renderer(owners):
+    from test_expansion import build
+
+    owner = owners[0]
+    data, _, _, _ = build(
+        owner,
+        "simulate",
+        {
+            "object_type": "cylinder",
+            "motion": "drop",
+            "frames_per_scene": 3,
+            "fps": 4,
+            "randomize": True,
+            "resolution": 64,
+            "render_samples": 2,
+        },
+        count=3,
+        modality="image",
+    )
+    frames = owner.get(f"/v1/datasets/{data['id']}/samples").json()["items"]
+    states = [item["payload"]["simulation"]["state"] for item in frames]
+    assert len(states) == 3 and max(s["impacts"] for s in states) == 1
+    assert all(s["height_m"] >= 0.5 for s in states)

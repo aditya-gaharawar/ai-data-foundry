@@ -99,3 +99,16 @@ def test_recommendation_never_copies_holdout_text():
         ]
     )
     assert result == {"algebra": 450, "motion": 50}
+
+
+def test_drop_conserves_energy_until_impact():
+    from math import sqrt
+
+    from foundry.blender_runtime import drop_state
+
+    for t in (0, 0.1, 0.2, 0.3):
+        z, v, hits = drop_state(t, 0.5)
+        assert hits == 0 and 9.81 * (z - 0.5) + v * v / 2 == pytest.approx(9.81 * 0.75)
+    z, v, hits = drop_state(sqrt(1.5 / 9.81), 0.5)
+    assert hits == 1 and z == pytest.approx(0.5) and v == pytest.approx(0.6 * sqrt(1.5 * 9.81))
+    assert drop_state(10, 0.5)[:2] == (0.5, 0.0)

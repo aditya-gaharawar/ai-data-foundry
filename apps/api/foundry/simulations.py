@@ -25,7 +25,11 @@ from .storage import put_immutable
 
 class SimulationConfig(Strict):
     engine: Literal["blender.procedural@1", "isaac.sim", "isaac.lab"] = "blender.procedural@1"
-    object_type: Literal["cube", "sphere"] = "cube"
+    motion: Literal["scripted", "drop"] = "scripted"
+    gravity: float = Field(default=9.81, ge=0.1, le=30, allow_inf_nan=False)
+    restitution: float = Field(default=0.6, ge=0, le=0.95, allow_inf_nan=False)
+    randomize: bool = False
+    object_type: Literal["cube", "sphere", "cylinder"] = "cube"
     count: int = Field(default=1, ge=1, le=5)
     frames_per_scene: int = Field(default=1, ge=1, le=3)
     resolution: Literal[64, 128, 256] = 128
@@ -164,7 +168,9 @@ def _store_frames(config, organization_id, base, started, script, heartbeat):
                     "engine": "blender.procedural@1",
                     "engine_version": settings().blender_version,
                     "label_coordinates": "top-left pixel x/y/width/height; visible object-index mask",
-                    "physics": "scripted primitive motion; no robot dynamics or real-world accuracy claim",
+                    "physics": "analytic vertical drop with instantaneous impacts"
+                    if config["motion"] == "drop"
+                    else "scripted primitive motion; no robot dynamics or real-world accuracy claim",
                 },
             },
             "annotation": {

@@ -390,6 +390,7 @@ function GenerationForm({
   const [count, setCount] = useState(1);
   const [seed, setSeed] = useState(42);
   const [frames, setFrames] = useState(1);
+  const [motion, setMotion] = useState("scripted");
   const [shape, setShape] = useState("cube");
   const [resolution, setResolution] = useState(128);
   const [estimate, setEstimate] = useState<Record<string, unknown> | null>(
@@ -427,7 +428,8 @@ function GenerationForm({
           count,
           frames_per_scene: frames,
           resolution,
-          fps: 10,
+          motion,
+          fps: motion === "drop" ? 4 : 10,
           seed,
           render_samples: 4,
         };
@@ -548,10 +550,21 @@ function GenerationForm({
                 >
                   <option value="cube">Cube</option>
                   <option value="sphere">Sphere</option>
+                  <option value="cylinder">Cylinder</option>
                 </select>
               </label>
             )}
           </div>
+          {mode === "simulate" && (
+            <label className="field">
+              <span>Motion</span>
+              <select value={motion} onChange={(event) => setMotion(event.target.value)}>
+                <option value="scripted">Scripted translation</option>
+                <option value="drop">Gravity and bounce · 4 fps</option>
+              </select>
+              {motion === "drop" && <small>Use three frames to see the first bounce.</small>}
+            </label>
+          )}
           {mode === "teacher" && (
             <label className="field">
               <span>Generation instructions</span>
