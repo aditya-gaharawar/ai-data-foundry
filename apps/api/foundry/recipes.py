@@ -48,13 +48,14 @@ class GenerateConfig(Strict):
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
     curriculum: Curriculum | None = None
+    feedback_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def plan(self):
         if self.engine == "verified.text@1":
             if self.curriculum is None:
                 self.curriculum = Curriculum()
-        elif self.curriculum is not None:
+        elif self.curriculum is not None or self.feedback_id:
             raise ValueError("Use verified.text@1 with a curriculum.")
         return self
 

@@ -7,6 +7,7 @@ from fastapi import Query, Request
 from pydantic import Field, model_validator
 from sqlalchemy import func, select, text
 
+from .curriculum import recommend
 from .db import uid
 from .errors import Problem
 from .identity import prompt_key
@@ -429,6 +430,7 @@ def register(app):
             "evidence_sha256": evaluation.artifact["sha256"],
             "benchmark_id": evaluation.benchmark_id,
             "target_slices": slices[:5],
+            "topic_weights": recommend(slices),
             "suggested_sample_count": min(body.maximum_new_samples, errors * 2),
             "policy": body.model_dump(),
             "dispatch": "manual-only; no job is launched",

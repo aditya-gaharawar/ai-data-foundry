@@ -132,3 +132,20 @@ def metrics(samples):
             result["verified"] += 1
         result["repairs"] += row["verification"]["repairs"]
     return result
+
+
+def recommend(slices):
+    """Only allow aggregate counts and known skill names to influence weights."""
+    weights = {}
+    for item in slices:
+        topic = item["name"].strip().casefold()
+        failed = item["total"] - item["correct"]
+        if failed <= 0:
+            continue
+        names = ("addition", "multiplication") if topic == "arithmetic" else (topic,)
+        for name in names:
+            if name in TEMPLATES:
+                # Discount tiny slices using ten prior successful observations.
+                weight = max(1, round(1000 * failed / (item["total"] + 10)))
+                weights[name] = max(weights.get(name, 0), weight)
+    return weights

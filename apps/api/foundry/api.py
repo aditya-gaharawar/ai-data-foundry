@@ -791,7 +791,26 @@ def revise_recipe(recipe_id: str, body: dict, request: Request, p: Auth, db: DB)
 def estimate(db, p, revision):
     order = compile_recipe(revision.definition)
     if order[0]["type"] == "generate":
-        count = GenerateConfig.model_validate(order[0]["config"]).count
+        config = GenerateConfig.model_validate(order[0]["config"])
+        count = config.count
+        if config.feedback_id:
+            from .models import Feedback
+
+            proposal = get(db, Feedback, config.feedback_id, p.organization_id)
+            limits = proposal.proposal
+            if (
+                proposal.status != "APPROVED"
+                or not config.curriculum
+                or config.curriculum.topics != limits.get("topic_weights")
+                or count > limits["suggested_sample_count"]
+                or count * settings().local_rate_micro_usd
+                > float(limits["policy"]["maximum_internal_budget_usd"]) * 1e6
+            ):
+                raise Problem(
+                    409,
+                    "FEEDBACK_LIMIT",
+                    "Use the approved topics and stay inside the per-run sample and cost limits.",
+                )
     elif order[0]["type"] in {"teacher", "image_generate"}:
         from .providers import ImageGenerateConfig, TeacherConfig, require_provider
 

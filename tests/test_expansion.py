@@ -623,6 +623,7 @@ def test_search_diff_benchmark_import_comparison_and_saved_feedback(local_client
         },
     )
     assert feedback["status"] == "DRAFT"
+    assert feedback["proposal"]["topic_weights"] == {"addition": 200, "multiplication": 200}
     approved = post(
         client,
         f"/feedback/{feedback['id']}/decision",

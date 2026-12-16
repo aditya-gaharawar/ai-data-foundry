@@ -86,3 +86,16 @@ def test_export_verified_shards(tmp_path):
     rows[0]["payload"]["response"] = "wrong"
     with pytest.raises(ValueError):
         convert(rows[0], "sft")
+
+
+def test_recommendation_never_copies_holdout_text():
+    from foundry.curriculum import recommend
+
+    result = recommend(
+        [
+            {"name": "algebra", "correct": 1, "total": 10},
+            {"name": "motion", "correct": 9, "total": 10},
+            {"name": "copied answer", "correct": 0, "total": 10},
+        ]
+    )
+    assert result == {"algebra": 450, "motion": 50}
