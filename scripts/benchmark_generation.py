@@ -38,6 +38,43 @@ def fit(rows):
     return predict
 
 
+# These phrasings never enter the generator or training sets.
+PROBES = {
+    "addition": ("Add {a} to {b}.", "{a} में {b} जोड़िए।", "{a} mein {b} jodo."),
+    "multiplication": ("What is the product of {a} and {b}?", "{a} को {b} से गुणा करें।", "{a} guna {b} kitna?"),
+    "geometry": (
+        "Find the area of a {a} by {b} rectangular garden.",
+        "{a} और {b} भुजाओं वाले आयत का क्षेत्रफल बताएं।",
+        "{a} by {b} ka rectangular plot kitna area lega?",
+    ),
+    "motion": (
+        "Distance after {b} seconds travelling at {a} metres per second?",
+        "{a} मीटर प्रति सेकंड पर {b} सेकंड की दूरी बताएं।",
+        "{b} second tak {a} m/s par distance kya hoga?",
+    ),
+    "algebra": (
+        "Find the unknown if {a} times x plus {b} equals {c}.",
+        "किस संख्या को {a} से गुणा करके {b} जोड़ने पर {c} आता है?",
+        "{a} times x plus {b} equals {c}, x nikaalo.",
+    ),
+    "inventory": (
+        "From a stock of {a}, sell {b}. What remains?",
+        "{a} वस्तुओं में से {b} बिकीं। शेष कितनी हैं?",
+        "{a} items mein se {b} bik gaye. Ab kitne hain?",
+    ),
+}
+
+
+def paraphrase(item):
+    topic, language, _ = item["tags"]
+    a, b, *rhs = item["operands"]
+    return {
+        "prompt": PROBES[topic][("en", "hi", "hinglish").index(language)].format(
+            a=a, b=b, c=rhs[0] if rhs else None
+        )
+    }
+
+
 def evaluate(training, held):
     identities = {prompt_key(x) for x in training}
     if any(prompt_key(x) in identities for x in held):
@@ -51,6 +88,7 @@ def evaluate(training, held):
         "test": len(held),
         "unique_tasks": len(identities),
         "accuracy": sum(map(sum, by_language.values())) / len(held),
+        "new_wording": statistics.mean(int(predict(paraphrase(row)) == row["tags"][0]) for row in held),
         "languages": {lang: statistics.mean(hits) for lang, hits in by_language.items()},
     }
 
@@ -80,6 +118,7 @@ if __name__ == "__main__":
             {
                 "task": "Multinomial naive Bayes topic classification on shared templates and disjoint operands",
                 "runs": runs,
+                "mean_new_wording": {k: statistics.mean(x[k]["new_wording"] for x in runs) for k in runs[0]},
                 "mean_accuracy": {k: statistics.mean(x[k]["accuracy"] for x in runs) for k in runs[0]},
             },
             indent=2,

@@ -47,6 +47,9 @@ def test_prompt_keys():
 
     for name in ["multiplication", "algebra", "geometry", "motion", "inventory", "addition"]:
         keys = {prompt_key({"prompt": render(Task(name, 12, 5), lang)}) for lang in ["en", "hi", "hinglish"]}
+        keys.update(
+            prompt_key({"prompt": render(Task(name, 12, 5), lang, 1)}) for lang in ["en", "hi", "hinglish"]
+        )
         assert len(keys) == 1
     assert prompt_key({"prompt": "What is 12 × 5?"}) == prompt_key(
         {"prompt": "The product of 5 and 12", "response": "wrong"}

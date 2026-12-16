@@ -69,9 +69,45 @@ TEMPLATES = {
 }
 
 
-def render(task, language):
+VARIANTS = {
+    "addition": (
+        "Combine {a} marbles with {b} more. How many altogether?",
+        "{a} कंचों में {b} और जोड़ें। कुल कितने हुए?",
+        "{a} marbles aur {b} aur milao. Total kitne hue?",
+    ),
+    "multiplication": (
+        "There are {a} trays of {b} cups each. How many cups?",
+        "{a} थालियों में प्रत्येक में {b} कप हैं। कुल कितने कप हैं?",
+        "{a} trays hain, har tray mein {b} cups. Total cups batao.",
+    ),
+    "geometry": (
+        "A {a} m by {b} m rectangular field needs turf. How many square metres?",
+        "आयताकार खेत {a} मीटर लंबा और {b} मीटर चौड़ा है। कितने वर्ग मीटर घास चाहिए?",
+        "{a} m lamba aur {b} m chauda rectangular field hai. Kitne square metres grass lagegi?",
+    ),
+    "algebra": (
+        "Find the missing value in {a} times x plus {b} = {c}.",
+        "{a} गुना x में {b} जोड़ने से {c} मिलता है। x क्या है?",
+        "x ko {a} se multiply karke {b} add kiya to {c} mila. x kya hai?",
+    ),
+    "motion": (
+        "A cart rolls for {b} seconds at {a} metres per second. Give the distance in metres.",
+        "गाड़ी {b} सेकंड तक {a} मीटर प्रति सेकंड की चाल से चली। दूरी मीटर में बताइए।",
+        "Gaadi {b} second tak {a} metre per second chali. Distance metres mein kitna hai?",
+    ),
+    "inventory": (
+        "A shelf holds {a} books. Remove {b} books. Count the books left.",
+        "शेल्फ पर {a} किताबें हैं। {b} निकालने पर कितनी किताबें रहेंगी?",
+        "Shelf par {a} books hain. {b} hataane ke baad kitni rahengi?",
+    ),
+}
+
+
+def render(task, language, variant=0):
     a, b = task.a, task.b
-    return TEMPLATES[task.topic][("en", "hi", "hinglish").index(language)].format(a=a, b=b, c=task.constant)
+    return (TEMPLATES, VARIANTS)[variant][task.topic][("en", "hi", "hinglish").index(language)].format(
+        a=a, b=b, c=task.constant
+    )
 
 
 def solve(task):
@@ -87,6 +123,7 @@ def solve(task):
 
 def generate(plan: Curriculum, count: int, seed: int):
     rng = random.Random(seed)
+    wording = random.Random(f"wording/{seed}")
     topics = allocate(plan.topics, count, rng)
     languages = allocate(plan.languages, count, rng)
     levels = allocate(plan.difficulty, count, rng)
@@ -110,10 +147,12 @@ def generate(plan: Curriculum, count: int, seed: int):
         else:
             raise ValueError("Unique task budget exhausted")
         seen.add(task.identity())
+        variant = wording.randrange(2)
         response, evidence = assess(task, str(solve(task)))
         samples.append(
             {
-                "prompt": render(task, language),
+                "prompt": render(task, language, variant),
+                "variant": variant,
                 "response": response,
                 "tags": [topic, language, level],
                 "operands": [a, b, rhs] if rhs is not None else [a, b],
@@ -135,7 +174,7 @@ def metrics(samples):
         task = Task(topic, *row["operands"])
         unique.add(task.identity())
         if (
-            render(task, language) == row["prompt"]
+            render(task, language, row.get("variant", 0)) == row["prompt"]
             and task.accepts(row["response"])
             and (topic != "inventory" or replay(task, row.get("trajectory")))
         ):

@@ -3,8 +3,9 @@
 import hashlib
 import re
 import unicodedata
+from itertools import chain
 
-from .curriculum import TEMPLATES
+from .curriculum import TEMPLATES, VARIANTS
 from .verification import Task
 
 
@@ -14,7 +15,7 @@ def normalize(prompt):
 
 
 def patterns():
-    for topic, templates in TEMPLATES.items():
+    for topic, templates in chain(TEMPLATES.items(), VARIANTS.items()):
         for template in templates:
             pattern = normalize(template)
             for field in "abc":
