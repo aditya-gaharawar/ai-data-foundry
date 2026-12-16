@@ -589,7 +589,9 @@ def pending_starts():
             materialize_run_notice(db, row)
             hooks = db.scalars(
                 select(Webhook).where(
-                    Webhook.organization_id == row.organization_id, Webhook.active.is_(True)
+                    Webhook.organization_id == row.organization_id,
+                    Webhook.active.is_(True),
+                    Webhook.created_at <= row.created_at,
                 )
             )
             for hook in hooks:

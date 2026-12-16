@@ -173,9 +173,11 @@ export function Console({ path }: { path: string[] }) {
   const query = useQuery({
     queryKey: ["session"],
     refetchOnWindowFocus: "always",
-    queryFn: async ({ signal }) => {
+    // A competing workspace 401 invalidates this query. Let the session
+    // probe finish on the wire while cancellation discards its stale result.
+    queryFn: async () => {
       try {
-        return await request<SessionInfo>("/auth/session", { signal });
+        return await request<SessionInfo>("/auth/session");
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return null;
         throw error;
