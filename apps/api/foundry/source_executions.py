@@ -8,21 +8,13 @@ from .db import Session, uid
 from .errors import Problem
 from .models import ProviderConnection, Run, RunEvent, Usage
 from .providers import ImageGenerateConfig, TeacherConfig, infer_local, require_provider
+from .references import reference_guard
 from .security import canonical, digest
-from .simulations import SimulationConfig, render_scene
+from .simulations import SimulationConfig, rendered_scene
 from .storage import put_immutable, read_artifact
 
 
 def prepare_source(run_id, organization_id, node, heartbeat):
-    from .references import reference_guard
-
-    if node["type"] == "simulate":
-        with reference_guard(organization_id):
-            return _prepare_source(run_id, organization_id, node, heartbeat)
-    return _prepare_source(run_id, organization_id, node, heartbeat)
-
-
-def _prepare_source(run_id, organization_id, node, heartbeat):
     with Session() as db:
         run = db.scalar(select(Run).where(Run.id == run_id, Run.organization_id == organization_id))
         if run.checkpoint.get("source_artifact"):
@@ -82,12 +74,12 @@ def _prepare_source(run_id, organization_id, node, heartbeat):
         }
     else:
         config = SimulationConfig.model_validate(node["config"]).model_dump()
-        prepared = render_scene(config, organization_id, heartbeat, cancelled)
-    if node["type"] == "simulate":
-        return _accept_source(run_id, organization_id, prepared)
-    from .references import reference_guard
-
+        with rendered_scene(config, organization_id, heartbeat, cancelled) as prepared:
+            return _accept_source(run_id, organization_id, prepared)
     with reference_guard(organization_id):
+        heartbeat()
+        if cancelled():
+            raise Problem(409, "CANCELLED", "Inference cancelled before artifact attachment.")
         return _accept_source(run_id, organization_id, prepared)
 
 

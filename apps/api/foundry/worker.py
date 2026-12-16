@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import func, select
 from temporalio import activity
 from temporalio.client import Client
+from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
@@ -544,122 +545,152 @@ def fail_run(run_id: str):
         )
 
 
+def pending_starts():
+    from .notifications import materialize_run_notice
+
+    starts = []
+    with Session.begin() as db:
+        rows = db.scalars(
+            select(Outbox)
+            .where(Outbox.dispatched.is_(False))
+            .order_by(Outbox.created_at, Outbox.id)
+            .with_for_update(skip_locked=True)
+            .limit(20)
+        ).all()
+        for row in rows:
+            if row.kind in {"run", "erasure"}:
+                starts.append((row.id, row.kind, row.resource_id))
+                continue
+            materialize_run_notice(db, row)
+            hooks = db.scalars(
+                select(Webhook).where(Webhook.organization_id == row.organization_id, Webhook.active.is_(True))
+            )
+            for hook in hooks:
+                if row.payload["event_type"] in hook.events:
+                    db.add(
+                        Delivery(
+                            id=uid("dlv"),
+                            organization_id=row.organization_id,
+                            webhook_id=hook.id,
+                            event_id=row.id,
+                            next_attempt_at=now(),
+                        )
+                    )
+            row.dispatched = True
+    return starts
+
+
+def mark_started(identifier):
+    with Session.begin() as db:
+        db.get(Outbox, identifier).dispatched = True
+
+
 async def dispatch(client):
     while True:
         try:
-            with Session.begin() as db:
-                rows = db.scalars(
-                    select(Outbox)
-                    .where(Outbox.dispatched.is_(False))
-                    .order_by(Outbox.created_at)
-                    .with_for_update(skip_locked=True)
-                    .limit(20)
-                ).all()
-                for row in rows:
-                    if row.kind == "run":
-                        try:
-                            await client.start_workflow(
-                                DatasetWorkflow.run,
-                                row.resource_id,
-                                id=f"dataset:{row.resource_id}",
-                                task_queue="foundry-cpu",
-                            )
-                        except WorkflowAlreadyStartedError:
-                            pass
-                    elif row.kind == "erasure":
-                        try:
-                            await client.start_workflow(
-                                ArtifactErasureWorkflow.run,
-                                row.resource_id,
-                                id=f"erasure:{row.resource_id}",
-                                task_queue="foundry-cpu",
-                            )
-                        except WorkflowAlreadyStartedError:
-                            pass
-                    else:
-                        from .notifications import materialize_run_notice
-
-                        materialize_run_notice(db, row)
-                        hooks = db.scalars(
-                            select(Webhook).where(
-                                Webhook.organization_id == row.organization_id, Webhook.active.is_(True)
-                            )
-                        ).all()
-                        for hook in hooks:
-                            if row.payload["event_type"] in hook.events:
-                                db.add(
-                                    Delivery(
-                                        id=uid("dlv"),
-                                        organization_id=row.organization_id,
-                                        webhook_id=hook.id,
-                                        event_id=row.id,
-                                        next_attempt_at=now(),
-                                    )
-                                )
-                    row.dispatched = True
+            for identifier, kind, resource in await asyncio.to_thread(pending_starts):
+                # A new erasure retry gets its own outbox ID. Replays of this
+                # dispatch must retain the same ID even after Temporal completes.
+                workflow = DatasetWorkflow.run if kind == "run" else ArtifactErasureWorkflow.run
+                name = f"dataset:{resource}" if kind == "run" else f"erasure:{resource}:{identifier}"
+                try:
+                    await client.start_workflow(
+                        workflow,
+                        resource,
+                        id=name,
+                        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                        task_queue="foundry-cpu",
+                        rpc_timeout=timedelta(seconds=5),
+                    )
+                except WorkflowAlreadyStartedError:
+                    pass
+                await asyncio.to_thread(mark_started, identifier)
         except Exception:
             logger.exception("outbox_dispatch_failed")
         await asyncio.sleep(0.5)
+
+
+def claim_delivery():
+    with Session.begin() as db:
+        row = db.scalar(
+            select(Delivery)
+            .where(Delivery.status == "PENDING", Delivery.next_attempt_at <= now())
+            .order_by(Delivery.next_attempt_at, Delivery.id)
+            .with_for_update(skip_locked=True)
+            .limit(1)
+        )
+        if not row:
+            return None
+        hook = owned(db, Webhook, row.webhook_id, row.organization_id)
+        if not hook.active:
+            row.status, row.error = "DEAD_LETTER", "Webhook disabled."
+            return None
+        if row.attempts >= 5:
+            row.status, row.error = "DEAD_LETTER", "Delivery lease expired."
+            return None
+        event = owned(db, Outbox, row.event_id, row.organization_id)
+        row.attempts += 1
+        row.next_attempt_at = now() + timedelta(seconds=30)
+        return row.id, row.next_attempt_at, hook.url, hook.secret_encrypted, hook.id, event.id, event.payload
+
+
+def finish_delivery(identifier, deadline, status):
+    with Session.begin() as db:
+        row = db.get(Delivery, identifier, with_for_update=True)
+        if not row or row.status != "PENDING" or row.next_attempt_at != deadline:
+            return
+        row.last_status = status
+        if status is not None and 200 <= status < 300:
+            row.status, row.error = "DELIVERED", None
+            return
+        row.error = f"Receiver returned HTTP {status}." if status else "Receiver unavailable or URL rejected."
+        if row.attempts >= 5:
+            row.status = "DEAD_LETTER"
+        else:
+            row.next_attempt_at = now() + timedelta(seconds=2 ** (row.attempts - 1))
 
 
 async def deliver():
     async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as http:
         while True:
             try:
-                with Session.begin() as db:
-                    row = db.scalar(
-                        select(Delivery)
-                        .where(Delivery.status == "PENDING", Delivery.next_attempt_at <= now())
-                        .order_by(Delivery.next_attempt_at)
-                        .with_for_update(skip_locked=True)
-                        .limit(1)
-                    )
-                    if row:
-                        hook = owned(db, Webhook, row.webhook_id, row.organization_id)
-                        event = owned(db, Outbox, row.event_id, row.organization_id)
-                        row.attempts += 1
-                        if not hook.active:
-                            row.status, row.error = "DEAD_LETTER", "Webhook disabled."
-                        else:
-                            try:
-                                validate_webhook_url(hook.url)
-                                raw = canonical(event.payload)
-                                timestamp = str(int(time.time()))
-                                secret = cipher().decrypt(hook.secret_encrypted.encode()).decode()
-                                response = await http.post(
-                                    hook.url,
-                                    content=raw,
-                                    headers={
-                                        "Content-Type": "application/json",
-                                        "X-Foundry-Timestamp": timestamp,
-                                        "X-Foundry-Delivery-Id": row.id,
-                                        "X-Foundry-Event-Id": event.id,
-                                        "X-Foundry-Webhook-Id": hook.id,
-                                        "X-Foundry-Signature": webhook_signature(secret, timestamp, raw),
-                                    },
-                                )
-                                row.last_status = response.status_code
-                                if response.is_success:
-                                    row.status, row.error = "DELIVERED", None
-                                else:
-                                    row.error = f"Receiver returned HTTP {response.status_code}."
-                            except Exception:
-                                row.error = "Receiver unavailable or URL rejected."
-                            if row.status == "PENDING":
-                                if row.attempts >= 5:
-                                    row.status = "DEAD_LETTER"
-                                else:
-                                    row.next_attempt_at = now() + timedelta(seconds=2 ** (row.attempts - 1))
+                job = await asyncio.to_thread(claim_delivery)
+                if job:
+                    identifier, deadline, url, encrypted, hook_id, event_id, payload = job
+                    status = None
+                    try:
+                        validate_webhook_url(url)
+                        raw = canonical(payload)
+                        timestamp = str(int(time.time()))
+                        secret = cipher().decrypt(encrypted.encode()).decode()
+                        headers = {
+                            "Content-Type": "application/json",
+                            "X-Foundry-Timestamp": timestamp,
+                            "X-Foundry-Delivery-Id": identifier,
+                            "X-Foundry-Event-Id": event_id,
+                            "X-Foundry-Webhook-Id": hook_id,
+                            "X-Foundry-Signature": webhook_signature(secret, timestamp, raw),
+                        }
+                        async with asyncio.timeout(10):
+                            async with http.stream("POST", url, content=raw, headers=headers) as response:
+                                status = response.status_code
+                    except (Problem, httpx.HTTPError, TimeoutError, ValueError):
+                        logger.warning("webhook_attempt_failed delivery_id=%s", identifier)
+                    await asyncio.to_thread(finish_delivery, identifier, deadline, status)
             except Exception:
                 logger.exception("webhook_delivery_failed")
             await asyncio.sleep(0.3)
 
 
+def record_heartbeat():
+    with Session.begin() as db:
+        db.merge(Heartbeat(name="cpu", seen_at=now()))
+
+
 async def heartbeat():
     while True:
         try:
-            with Session.begin() as db:
-                db.merge(Heartbeat(name="cpu", seen_at=now()))
+            await asyncio.to_thread(record_heartbeat)
         except Exception:
             logger.exception("heartbeat_failed")
         await asyncio.sleep(2)
@@ -686,7 +717,7 @@ async def main():
         activity_executor=ThreadPoolExecutor(max_workers=2),
         max_concurrent_activities=2,
     ):
-        await asyncio.gather(dispatch(client), deliver(), heartbeat(), schedule_dispatch())
+        await asyncio.gather(dispatch(client), deliver(), deliver(), heartbeat(), schedule_dispatch())
 
 
 if __name__ == "__main__":
