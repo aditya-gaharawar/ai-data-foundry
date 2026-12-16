@@ -378,6 +378,7 @@ class SearchEntry(TenantRecord, Base):
     __tablename__ = "search_entries"
     __table_args__ = (
         UniqueConstraint("version_id", "sample_index"),
+        Index("ix_search_prompt", "organization_id", "prompt_key"),
         Index("ix_search_entries_vector", "search_vector", postgresql_using="gin"),
     )
     version_id: Mapped[str] = mapped_column(ForeignKey("dataset_versions.id"))
@@ -385,6 +386,7 @@ class SearchEntry(TenantRecord, Base):
     sample_index: Mapped[int] = mapped_column(Integer)
     sample_id: Mapped[str] = mapped_column(String(100))
     content_hash: Mapped[str] = mapped_column(String(64), index=True, default="", server_default="")
+    prompt_key: Mapped[str | None] = mapped_column(String(64))
     excerpt: Mapped[str] = mapped_column(String(1000))
     search_text: Mapped[str] = mapped_column(Text)
     search_vector: Mapped[Any] = mapped_column(

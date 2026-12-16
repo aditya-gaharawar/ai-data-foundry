@@ -9,6 +9,7 @@ from sqlalchemy import func, select, text
 
 from .db import uid
 from .errors import Problem
+from .identity import prompt_key
 from .models import Benchmark, Dataset, Evaluation, Feedback, SearchEntry, Version
 from .policies import visible_condition
 from .recipes import parse_jsonl
@@ -50,6 +51,7 @@ def index_version(db, version, samples):
                 sample_index=index,
                 sample_id=sample["sample_id"],
                 content_hash=sample["content_hash"],
+                prompt_key=prompt_key(payload),
                 excerpt=content[:400],
                 search_text=content,
             )
@@ -68,6 +70,7 @@ def reject_contamination(db, org, samples, target):
     if target.protection == "holdout":
         return
     hashes = {digest(canonical(sample)) for sample in samples}
+    prompts = {key for sample in samples if (key := prompt_key(sample))}
     protected = (
         select(SearchEntry.content_hash)
         .join(Dataset, SearchEntry.dataset_id == Dataset.id)
@@ -75,14 +78,34 @@ def reject_contamination(db, org, samples, target):
             SearchEntry.organization_id == org,
             Dataset.protection == "holdout",
             Dataset.erased_at.is_(None),
-            SearchEntry.content_hash.in_(hashes),
+            SearchEntry.content_hash.in_(hashes) | SearchEntry.prompt_key.in_(prompts),
         )
     )
+    if prompts:
+        # Pre-migration entries lack a prompt digest. Verify protected text
+        # against the original sealed content, never a truncated excerpt.
+        legacy = (
+            select(Version)
+            .join(Dataset, Version.dataset_id == Dataset.id)
+            .where(
+                Version.organization_id == org,
+                Dataset.organization_id == org,
+                Dataset.protection == "holdout",
+                Dataset.erased_at.is_(None),
+                Dataset.modality == "text",
+                ~select(SearchEntry.id)
+                .where(SearchEntry.version_id == Version.id, SearchEntry.prompt_key.is_not(None))
+                .exists(),
+            )
+        )
+        for version in db.scalars(legacy):
+            if any(prompt_key(item["payload"]) in prompts for item in version_samples(version)):
+                raise Problem(403, "CONTAMINATION_BLOCKED", "A problem overlaps a protected holdout.")
     if db.scalar(protected.limit(1)):
         raise Problem(
             403,
             "CONTAMINATION_BLOCKED",
-            "An exact sample hash overlaps a protected holdout. No held-out solution text was exposed to the generation worker.",
+            "A sample or normalized problem overlaps a protected holdout. No held-out solution text was exposed to the generation worker.",
         )
 
 

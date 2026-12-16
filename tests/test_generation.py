@@ -39,3 +39,17 @@ def test_dense_plan():
 
     rows = generate(Curriculum(topics={"addition": 1}, difficulty={"foundation": 1}), 10000, 1)
     assert len({tuple(sorted(r["operands"])) for r in rows}) == 10000
+
+
+def test_prompt_keys():
+    from foundry.curriculum import render
+    from foundry.identity import prompt_key
+
+    for name in ["multiplication", "algebra", "geometry", "motion", "inventory", "addition"]:
+        keys = {prompt_key({"prompt": render(Task(name, 12, 5), lang)}) for lang in ["en", "hi", "hinglish"]}
+        assert len(keys) == 1
+    assert prompt_key({"prompt": "What is 12 × 5?"}) == prompt_key(
+        {"prompt": "The product of 5 and 12", "response": "wrong"}
+    )
+    assert prompt_key({"prompt": "Example 3: What is 4 + 8?"}) == prompt_key({"prompt": "8+4"})
+    assert prompt_key({"prompt": "3+4"}) != prompt_key({"prompt": "3×4"})

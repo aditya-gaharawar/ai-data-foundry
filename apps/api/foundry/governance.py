@@ -184,9 +184,25 @@ def register(app):
                     "DATASET_BUSY",
                     "Finish or cancel active compute jobs before protecting this holdout.",
                 )
+            from .identity import prompt_key
+
             for version in versions:
-                index_version(db, version, version_samples(version))
+                rows = version_samples(version)
+                if not index_version(db, version, rows) and target.modality == "text":
+                    for entry in db.scalars(
+                        select(SearchEntry).where(
+                            SearchEntry.version_id == version.id,
+                            SearchEntry.organization_id == p.organization_id,
+                            SearchEntry.prompt_key.is_(None),
+                        )
+                    ):
+                        entry.prompt_key = prompt_key(rows[entry.sample_index]["payload"])
             db.flush()
+            own_prompts = select(SearchEntry.prompt_key).where(
+                SearchEntry.dataset_id == target.id,
+                SearchEntry.organization_id == p.organization_id,
+                SearchEntry.prompt_key.is_not(None),
+            )
             own_hashes = select(SearchEntry.content_hash).where(
                 SearchEntry.dataset_id == target.id, SearchEntry.organization_id == p.organization_id
             )
@@ -195,7 +211,7 @@ def register(app):
                 .where(
                     SearchEntry.organization_id == p.organization_id,
                     SearchEntry.dataset_id != target.id,
-                    SearchEntry.content_hash.in_(own_hashes),
+                    SearchEntry.content_hash.in_(own_hashes) | SearchEntry.prompt_key.in_(own_prompts),
                 )
                 .limit(1)
             ):
@@ -208,6 +224,7 @@ def register(app):
             # versions too, without leaking their solutions or materializing a
             # second persistent search index during this administrative action.
             own_values = set(db.scalars(own_hashes))
+            own_keys = set(db.scalars(own_prompts))
             legacy = db.scalars(
                 select(Version)
                 .join(Dataset, Version.dataset_id == Dataset.id)
@@ -218,8 +235,11 @@ def register(app):
                     Dataset.erased_at.is_(None),
                     ~select(SearchEntry.id)
                     .where(
-                        SearchEntry.version_id == Version.id, SearchEntry.organization_id == p.organization_id
+                        SearchEntry.version_id == Version.id,
+                        SearchEntry.organization_id == p.organization_id,
+                        (Dataset.modality != "text") | SearchEntry.prompt_key.is_not(None),
                     )
+                    .correlate(Version, Dataset)
                     .exists(),
                 )
                 .limit(1001)
@@ -231,7 +251,10 @@ def register(app):
                     "More than 1,000 legacy versions need an operator-run search backfill before holdout protection.",
                 )
             for version in legacy:
-                if any(sample["content_hash"] in own_values for sample in version_samples(version)):
+                if any(
+                    sample["content_hash"] in own_values or prompt_key(sample["payload"]) in own_keys
+                    for sample in version_samples(version)
+                ):
                     raise Problem(
                         403,
                         "HOLDOUT_ALREADY_CONTAMINATED",
