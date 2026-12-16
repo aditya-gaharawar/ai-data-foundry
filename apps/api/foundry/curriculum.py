@@ -15,6 +15,7 @@ Level = Literal["foundation", "intermediate", "advanced", "expert"]
 
 class Curriculum(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    wording: Literal["classic", "varied"] = "classic"
     topics: dict[Topic, Weight] = Field(
         default_factory=lambda: {
             "addition": 1,
@@ -103,9 +104,72 @@ VARIANTS = {
 }
 
 
+DIRECT = {
+    "addition": (
+        "Compute the sum of {b} and {a}.",
+        "{b} तथा {a} को जोड़कर उत्तर दें।",
+        "{b} aur {a} ko add karo.",
+    ),
+    "multiplication": ("Multiply {b} by {a}.", "{b} का {a} गुना निकालें।", "{b} aur {a} ka product nikaalo."),
+    "geometry": (
+        "What is the area in cm² of a rectangle with sides {b} cm and {a} cm?",
+        "{b} सेमी चौड़े और {a} सेमी लंबे आयत का क्षेत्रफल वर्ग सेमी में क्या होगा?",
+        "{b} cm wide aur {a} cm long rectangle ka area square cm mein nikaalo.",
+    ),
+    "motion": (
+        "Compute the distance in metres for {b} s at {a} m/s.",
+        "{b} सेकंड के लिए गति {a} मीटर प्रति सेकंड है। दूरी कितने मीटर है?",
+        "{b} s tak speed {a} m/s hai. Distance metre mein batao.",
+    ),
+    "algebra": (
+        "Which x satisfies {c} = {b} + {a}x?",
+        "{c} = {b} + {a}x को हल करें। x कितना है?",
+        "{c} = {b} + {a}x ko solve karo. x kitna hai?",
+    ),
+    "inventory": ("Subtract {b} from {a}.", "{a} में से {b} घटाएँ।", "{a} mein se {b} minus karo."),
+}
+STORIES = {
+    "addition": (
+        "A class has {a} students. After {b} newcomers join, what is the new total?",
+        "कक्षा में {a} विद्यार्थी थे। {b} नए आए। अब कुल कितने विद्यार्थी हैं?",
+        "Class mein {a} students the. {b} naye aaye. Ab total kitne hue?",
+    ),
+    "multiplication": (
+        "One carton contains {b} tiles. How many tiles are in {a} identical cartons?",
+        "एक डिब्बे में {b} टाइलें हैं। ऐसे {a} डिब्बों में कुल कितनी टाइलें होंगी?",
+        "Ek box mein {b} tiles hain. Aise {a} boxes mein total kitni tiles hongi?",
+    ),
+    "geometry": (
+        "A rectangular poster is {a} cm tall and {b} cm wide. How many square centimetres does it cover?",
+        "आयताकार पोस्टर की ऊँचाई {a} सेमी और चौड़ाई {b} सेमी है। यह कितने वर्ग सेमी ढकता है?",
+        "Rectangular poster {a} cm uncha aur {b} cm chauda hai. Kitne square cm cover karega?",
+    ),
+    "motion": (
+        "A train moves {a} metres each second for {b} seconds. How many metres does it cover?",
+        "रेलगाड़ी प्रति सेकंड {a} मीटर जाती है। {b} सेकंड में कितने मीटर जाएगी?",
+        "Train ek second mein {a} metre chalti hai. {b} second mein kitne metre jayegi?",
+    ),
+    "algebra": (
+        "A shop charges {a} per notebook plus {b} for delivery. If the bill is {c}, how many notebooks were bought?",
+        "एक कॉपी का दाम {a} रुपये है। {b} रुपये डिलीवरी सहित बिल {c} रुपये है। कितनी कॉपियाँ खरीदी गईं?",
+        "Ek notebook ka price {a} hai. Delivery ke {b} jodne par bill {c} hai. Kitni notebooks li?",
+    ),
+    "inventory": (
+        "A baker made {a} rolls and sold {b}. How many are still available?",
+        "बेकर ने {a} पाव बनाए और {b} बेच दिए। कितने पाव बचे?",
+        "Baker ne {a} pav banaye aur {b} bech diye. Kitne pav bache?",
+    ),
+}
+
+# Persisted variant indices are append-only.
+BANKS = (TEMPLATES, VARIANTS, DIRECT, STORIES)
+
+
 def render(task, language, variant=0):
     a, b = task.a, task.b
-    return (TEMPLATES, VARIANTS)[variant][task.topic][("en", "hi", "hinglish").index(language)].format(
+    if type(variant) is not int or not 0 <= variant < len(BANKS):
+        raise ValueError("Unknown template")
+    return BANKS[variant][task.topic][("en", "hi", "hinglish").index(language)].format(
         a=a, b=b, c=task.constant
     )
 
@@ -124,6 +188,7 @@ def solve(task):
 def generate(plan: Curriculum, count: int, seed: int):
     rng = random.Random(seed)
     wording = random.Random(f"wording/{seed}")
+    remaining = {}
     topics = allocate(plan.topics, count, rng)
     languages = allocate(plan.languages, count, rng)
     levels = allocate(plan.difficulty, count, rng)
@@ -147,7 +212,14 @@ def generate(plan: Curriculum, count: int, seed: int):
         else:
             raise ValueError("Unique task budget exhausted")
         seen.add(task.identity())
-        variant = wording.randrange(2)
+        if plan.wording == "varied":
+            choices = remaining.setdefault((topic, language), [])
+            if not choices:
+                choices.extend(range(len(BANKS)))
+                wording.shuffle(choices)
+            variant = choices.pop()
+        else:
+            variant = wording.randrange(2)
         response, evidence = assess(task, str(solve(task)))
         samples.append(
             {

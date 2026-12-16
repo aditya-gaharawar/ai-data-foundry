@@ -141,3 +141,41 @@ def test_algebra_answers_are_independent_and_reversible():
     assert prompt_key({"prompt": "Solve 4x + 3 = 11 for x."}) != prompt_key(
         {"prompt": "Solve 4x + 3 = 15 for x."}
     )
+
+
+def test_wording_preserves_problem_and_export():
+    from foundry.curriculum import BANKS, Curriculum, generate, metrics, render
+    from foundry.identity import prompt_key
+    from foundry.training import verified
+
+    classic = Curriculum(languages={"en": 1, "hi": 1, "hinglish": 1})
+    varied = classic.model_copy(update={"wording": "varied"})
+    rows = generate(varied, 360, 82)
+    assert rows == generate(varied, 360, 82)
+    assert metrics(rows)["verified"] == 360
+    assert {r["variant"] for r in rows} == set(range(len(BANKS)))
+    for topic in classic.topics:
+        for language in classic.languages:
+            variants = [r["variant"] for r in rows if r["tags"][:2] == [topic, language]]
+            counts = [variants.count(i) for i in range(len(BANKS))]
+            assert max(counts) - min(counts) <= 1
+    for old, new in zip(generate(classic, 360, 82), rows, strict=True):
+        assert old["variant"] in (0, 1)
+        assert prompt_key(old) == prompt_key(new)
+        assert all(old[k] == new[k] for k in old if k not in {"variant", "prompt"})
+    for topic in classic.topics:
+        task = Task(topic, 8, 2, 26 if topic == "algebra" else None)
+        canonical = prompt_key({"prompt": render(task, "en")})
+        for lang in classic.languages:
+            for i in range(len(BANKS)):
+                assert prompt_key({"prompt": render(task, lang, i)}) == canonical
+    record = {
+        "payload": next(r for r in rows if r["variant"] == 3),
+        "license_policy": {"allowed_training_use": True},
+        "source_refs": [{"engine": "verified.text@1"}],
+    }
+    assert verified(record).accepts(record["payload"]["response"])
+    for invalid in (-1, True, 0.0, len(BANKS)):
+        record["payload"]["variant"] = invalid
+        with pytest.raises(ValueError, match="Unknown template"):
+            verified(record)

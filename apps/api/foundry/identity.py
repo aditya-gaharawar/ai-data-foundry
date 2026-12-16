@@ -5,7 +5,7 @@ import re
 import unicodedata
 from itertools import chain
 
-from .curriculum import TEMPLATES, VARIANTS
+from .curriculum import BANKS
 from .verification import Task
 
 
@@ -15,7 +15,7 @@ def normalize(prompt):
 
 
 def patterns():
-    for topic, templates in chain(TEMPLATES.items(), VARIANTS.items()):
+    for topic, templates in chain.from_iterable(bank.items() for bank in BANKS):
         for template in templates:
             pattern = normalize(template)
             for field in "abc":

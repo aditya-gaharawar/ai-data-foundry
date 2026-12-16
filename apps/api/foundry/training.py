@@ -26,8 +26,6 @@ def verified(row):
         raise ValueError("Training permission required")
     if row["source_refs"][0].get("engine") != "verified.text@1":
         raise ValueError("Requires verified.text@1 records")
-    if payload.get("variant", 0) not in (0, 1):
-        raise ValueError("Unknown template")
     if payload["prompt"] != render(task, language, payload.get("variant", 0)) or not task.accepts(
         payload["response"]
     ):

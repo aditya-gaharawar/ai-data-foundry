@@ -5,12 +5,13 @@ from conftest import dataset, definition, post, wait
 
 
 @pytest.mark.integration
-def test_curriculum_publication(owners):
+@pytest.mark.parametrize("options", [{}, {"wording": "varied"}])
+def test_curriculum_publication(owners, options):
     owner = owners[0]
     data, project = dataset(owner, "Verified curriculum")
     recipe = definition(24, uuid.uuid4().int % 1000000)
     recipe["nodes"][0]["config"].update(
-        engine="verified.text@1", curriculum={"languages": {"hi": 1, "en": 2}}
+        engine="verified.text@1", curriculum={**options, "languages": {"hi": 1, "en": 2}}
     )
     saved = post(owner, "/recipes", {"project_id": project, "definition": recipe})
     run = post(

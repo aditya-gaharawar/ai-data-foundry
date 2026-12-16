@@ -159,6 +159,7 @@ export function Generation() {
     expert: 1,
   });
   const [count, setCount] = useState(100);
+  const [varied, setVaried] = useState(false);
   const [seed, setSeed] = useState(42);
   const [run, setRun] = useState("");
   const [saved, setSaved] = useState<{
@@ -189,6 +190,7 @@ export function Generation() {
     count,
     seed,
     curriculum: {
+      ...(varied ? { wording: "varied" } : {}),
       topics: positive(proposal?.topic_weights ?? topics),
       languages: positive(languages),
       difficulty: positive(difficulty),
@@ -203,7 +205,11 @@ export function Generation() {
     target &&
     allowed &&
     (!selected || proposal) &&
-    Object.values(config.curriculum).every((x) => Object.keys(x).length);
+    [
+      config.curriculum.topics,
+      config.curriculum.languages,
+      config.curriculum.difficulty,
+    ].every((x) => Object.keys(x).length);
   const cap = proposal?.policy.maximum_internal_budget_usd ?? 10;
   async function prepare() {
     if (!target || !valid) return;
@@ -335,6 +341,14 @@ export function Generation() {
                   />
                 </label>
               </div>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={varied}
+                  onChange={(e) => setVaried(e.target.checked)}
+                />{" "}
+                Include more word problems and alternate phrasing
+              </label>
               <small>
                 Weights are relative. Set a weight to zero to exclude it. Keep
                 at least one positive weight per group.
