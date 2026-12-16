@@ -342,3 +342,7 @@ Prepared the pinned GSM8K test split on four ranks (330, 330, 330 and 329 questi
 ### SCIM revocation regression
 
 Push workflow 49832984333 failed the browser assertion for a newly revoked provisioning token. The same commit passed the browser phase on PR run 49833004331. The console previously discarded the mutation result and relied on a global refetch. It now copies only the server-confirmed revoked flag into the matching organization and token, cancels older list reads and revalidates the scoped list. The browser test additionally checks the POST status and response identity and verifies persistence after a reload. The exact timing of the original intermittent failure was not captured. See the final commit checks for regression evidence.
+
+### Holdout isolation
+
+Both 19a6322 workflows passed the stronger browser assertion, including reload. The push security run 49835319001 caught an existing training overlap during holdout setup. Replaced random addition fixtures with separate verified algebra bands for the integration, security and browser holdouts. Added a negative test that deliberately publishes identical inputs twice and requires HOLDOUT_ALREADY_CONTAMINATED. The post-protection training, search and export rejection assertions remain enforced. No admission checks or production data were changed.

@@ -77,6 +77,7 @@ async function generate(
   page: Page,
   data: { id: string; project_id: string },
   seed = Date.now() % 10000000,
+  holdout = false,
 ) {
   const recipe = await api<{ revision: { id: string } }>(
     page,
@@ -88,7 +89,23 @@ async function generate(
         name: "Browser deterministic source",
         schema_version: "1.0",
         nodes: [
-          { id: "source", type: "generate", config: { count: 3, seed } },
+          {
+            id: "source",
+            type: "generate",
+            config: {
+              count: 3,
+              seed,
+              ...(holdout
+                ? {
+                    engine: "verified.text@1",
+                    curriculum: {
+                      topics: { algebra: 1 },
+                      difficulty: { foundation: 1 },
+                    },
+                  }
+                : {}),
+            },
+          },
           {
             id: "validate",
             type: "validate",
@@ -336,7 +353,7 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
     "text",
     `Browser benchmark ${Date.now()}`,
   );
-  const heldRun = await generate(page, held, Date.now() % 10000000);
+  const heldRun = await generate(page, held, Date.now() % 10000000, true);
   await api(page, `/governance/datasets/${held.id}`, "POST", {
     expected_revision: 1,
     action: "protect_holdout",
