@@ -63,7 +63,7 @@ def measure(answer):
 
 def main():
     from foundry.providers import local_model
-    from llama_cpp import Llama
+    from llama_cpp import Llama, LlamaGrammar
 
     manifest = local_model()
     if not manifest:
@@ -82,7 +82,7 @@ def main():
         if model.cache is not None:
             raise RuntimeError("Model caches are forbidden")
 
-        def answer(prompt):
+        def answer(prompt, grammar=None):
             model.reset()
             result = model.create_chat_completion(
                 messages=[
@@ -92,12 +92,19 @@ def main():
                     },
                     {"role": "user", "content": prompt},
                 ],
+                grammar=grammar,
                 temperature=0,
                 max_tokens=16,
             )
             return result["choices"][0]["message"]["content"] or ""
 
         print("Exact answers", json.dumps({"model": manifest["model_ref"], "results": measure(answer)}))
+        # The grammar knows only the verifier's output format, never the target value.
+        grammar = LlamaGrammar.from_string('root ::= "0" | [1-9] ' + " ".join(["[0-9]?"] * 11), verbose=False)
+        constrained = measure(lambda prompt: answer(prompt, grammar))
+        print("Digit-constrained answers", json.dumps(constrained))
+        if any(counts["invalid"] for counts in constrained.values()):
+            raise RuntimeError("Integer decoding constraint failed")
 
 
 if __name__ == "__main__":
