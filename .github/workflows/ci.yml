@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main, production/foundry-hardening]
+    branches: [main, production/foundry-hardening, production/generation-studio]
 permissions:
   contents: read
 jobs:

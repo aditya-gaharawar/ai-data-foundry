@@ -187,7 +187,7 @@ def quality_report(samples: list[dict], schema: dict, config: dict) -> dict:
         "invalid": invalid,
         "duplicates": duplicates,
         "duplicate_ratio": duplicates / max(total, 1),
-        "schema_coverage": 1.0,
+        "schema_coverage": (total - invalid) / total if total else 0.0,
         "checks": ["json_schema", "sha256_integrity", "exact_deduplication", "source_rights"],
         "limitations": ["No semantic, factuality, contamination, or PII model checks in this milestone."],
     }
