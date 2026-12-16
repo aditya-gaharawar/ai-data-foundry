@@ -113,7 +113,9 @@ class Recipe(TenantRecord, Base):
 
 class RecipeRevision(TenantRecord, Base):
     __tablename__ = "recipe_revisions"
-    __table_args__ = (Index("ix_recipe_revisions_history", "organization_id", "recipe_id", "created_at", "id"),)
+    __table_args__ = (
+        Index("ix_recipe_revisions_history", "organization_id", "recipe_id", "created_at", "id"),
+    )
     recipe_id: Mapped[str] = mapped_column(ForeignKey("recipes.id"))
     digest: Mapped[str] = mapped_column(String(64))
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)

@@ -14,7 +14,9 @@ def upgrade():
     )
     op.create_index("ix_runs_tenant_page", "runs", ["organization_id", "created_at", "id"])
     op.create_index(
-        "ix_recipe_revisions_history", "recipe_revisions", ["organization_id", "recipe_id", "created_at", "id"]
+        "ix_recipe_revisions_history",
+        "recipe_revisions",
+        ["organization_id", "recipe_id", "created_at", "id"],
     )
     op.create_index("ix_webhook_deliveries_due", "webhook_deliveries", ["status", "next_attempt_at", "id"])
     op.create_index("ix_outbox_pending", "outbox", ["dispatched", "created_at", "id"])

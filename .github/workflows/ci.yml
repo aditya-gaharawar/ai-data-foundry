@@ -21,7 +21,9 @@ jobs:
       - run: python scripts/configure.py
       - run: uv sync --frozen
       - run: pnpm install --frozen-lockfile
+      - run: uv run ruff format --diff apps/api packages/sdk-python scripts tests
       - run: make lint
+        if: success() || failure()
       - run: make test
         if: success() || failure()
       - run: pnpm build
@@ -37,6 +39,10 @@ jobs:
         with: {node-version: '24'}
       - run: npm install -g pnpm@11.25.0
       - run: python -m pip install uv==0.13.4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: foundry-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
       - run: make bootstrap
       - name: Install pinned local test engines
         run: |
