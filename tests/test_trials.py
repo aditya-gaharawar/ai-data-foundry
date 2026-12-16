@@ -105,3 +105,73 @@ def test_completed_batch_gate(trials):
     ):
         with pytest.raises(ValueError):
             trials.completed_file({**job, **change}, "batch_1")
+
+
+def answer_row(job, answer):
+    return {
+        "custom_id": job["custom_id"],
+        "response": {
+            "status_code": 200,
+            "body": {
+                "model": job["body"]["model"],
+                "choices": [{"message": {"content": answer}}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5},
+            },
+        },
+    }
+
+
+def test_resume_only_completed_requests(tmp_path, trials):
+    jobs = trials.requests("trial")[:5]
+    checkpoint = tmp_path / "progress"
+    dest = tmp_path / "outputs"
+    calls = []
+
+    async def send(job):
+        calls.append(job["custom_id"])
+        if len(calls) == 3:
+            raise TimeoutError
+        return answer_row(job, "7")
+
+    with pytest.raises(ExceptionGroup) as error:
+        asyncio.run(trials.execute_shard(jobs, 1, send, dest, checkpoint))
+    assert isinstance(error.value.exceptions[0], TimeoutError)
+    assert not dest.exists() and len(list(checkpoint.iterdir())) == 2
+    summary = asyncio.run(trials.execute_shard(jobs, 2, send, dest, checkpoint))
+    assert summary == {"completed": 5, "resumed": 2}
+    assert calls[3:] == [j["custom_id"] for j in jobs[2:]]
+    assert [json.loads(line)["custom_id"] for line in dest.read_text().splitlines()] == [
+        j["custom_id"] for j in jobs
+    ]
+    path = next(checkpoint.iterdir())
+    data = json.loads(path.read_bytes())
+    data["row"]["response"]["body"]["choices"][0]["message"]["content"] = "9"
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="checksum"):
+        asyncio.run(trials.execute_shard(jobs, 1, send, tmp_path / "fresh", checkpoint))
+
+
+def test_paired_trial_shuffled_shards(tmp_path, trials):
+    def files(model, misses):
+        rows = [
+            answer_row(job, "invalid" if i in misses else str(solve(task)))
+            for i, (job, (_, _, task, _)) in enumerate(
+                zip(trials.requests(model), trials.questions(model), strict=True)
+            )
+        ]
+        paths = [tmp_path / (model + str(i)) for i in range(2)]
+        for i, path in enumerate(paths):
+            trials.write(path, reversed(rows[i::2]))
+        return paths
+
+    before = files("base", {0, 1, 2, 3})
+    after = files("candidate", {3, 4})
+    result = trials.compare("base", "candidate", before, after[::-1])
+    assert result["paired"]["overall"] == {"gains": 3, "regressions": 1, "both_correct": 49, "both_wrong": 1}
+    assert result["delta_percentage_points"] == 3.7037
+    assert len(result["changed"]) == 4
+    assert result["candidate"]["usage"]["total_tokens"] == 270
+    with pytest.raises(ValueError, match="Incomplete"):
+        trials.compare("base", "candidate", before, after[:1])
+    with pytest.raises(ValueError, match="distinct"):
+        trials.compare("base", "base", before, before)

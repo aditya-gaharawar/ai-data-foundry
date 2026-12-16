@@ -133,7 +133,73 @@ async def dispatch(jobs, concurrency, send):
     return results
 
 
-async def run(model, rank, workers, port, concurrency, destination, gsm8k=None):
+def validated_response(row, model):
+    usage = {}
+    response = row.get("response") or {}
+    body = response.get("body") or {}
+    if row.get("error") or response.get("status_code") != 200:
+        raise ValueError("Provider failure; retry the missing requests before scoring")
+    if body.get("model") != model:
+        raise ValueError("Use the exact model revision for preparation and scoring")
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = body["usage"][field]
+        if type(value) is not int or value < 0:
+            raise ValueError("Invalid usage")
+        usage[field] = value
+    choice = body["choices"][0]
+    value = (choice["message"]["content"] or "").strip()
+    return value, usage
+
+
+def publish(path, records):
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "results"
+        write(staged, records)
+        os.link(staged, path)
+
+
+async def execute_shard(jobs, concurrency, send, destination, checkpoint=None):
+    completed = {}
+    pending = []
+    if checkpoint is not None:
+        checkpoint.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def location(job):
+        signature = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()
+        return checkpoint / (signature + ".json")
+
+    def checksum(row):
+        return hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+
+    def accept(job, row):
+        if row["custom_id"] != job["custom_id"]:
+            raise ValueError("Checkpoint does not match question")
+        validated_response(row, job["body"]["model"])
+        completed[job["custom_id"]] = row
+
+    for job in jobs:
+        if checkpoint is not None and (path := location(job)).exists():
+            if path.is_symlink() or path.stat().st_size > 131072:
+                raise ValueError("Invalid checkpoint")
+            saved = json.loads(path.read_bytes())
+            if saved["sha256"] != checksum(saved["row"]):
+                raise ValueError("Checkpoint checksum mismatch")
+            accept(job, saved["row"])
+        else:
+            pending.append(job)
+
+    async def record(job):
+        row = await send(job)
+        accept(job, row)
+        if checkpoint is not None:
+            publish(location(job), [{"row": row, "sha256": checksum(row)}])
+
+    await dispatch(pending, concurrency, record)
+    publish(destination, (completed[job["custom_id"]] for job in jobs))
+    return {"completed": len(completed), "resumed": len(jobs) - len(pending)}
+
+
+async def run(model, rank, workers, port, concurrency, destination, gsm8k=None, checkpoint=None):
     if (
         not 1 <= workers <= 54
         or not 0 <= rank < workers
@@ -166,12 +232,11 @@ async def run(model, rank, workers, port, concurrency, destination, gsm8k=None):
                     raw.extend(chunk)
             return {"custom_id": job["custom_id"], "response": {"status_code": 200, "body": json.loads(raw)}}
 
-        results = await dispatch(jobs, concurrency, send)
-        write(destination, results)
-        return {"completed": len(results), "rank": rank}
+        result = await execute_shard(jobs, concurrency, send, destination, checkpoint)
+        return {**result, "rank": rank}
 
 
-def score(model, paths, gsm8k=None):
+def score(model, paths, gsm8k=None, *, outcomes=None):
     expected = {uid: (lang, task) for uid, lang, task, _ in questions(model, gsm8k)}
     seen = set()
     counters = {}
@@ -187,19 +252,10 @@ def score(model, paths, gsm8k=None):
                     raise ValueError("Unknown or duplicate question")
                 seen.add(uid)
                 lang, task = expected[uid]
-                response = row.get("response") or {}
-                body = response.get("body") or {}
-                if row.get("error") or response.get("status_code") != 200:
-                    raise ValueError("Provider failure; retry the missing requests before scoring")
-                if body.get("model") != model:
-                    raise ValueError("Use the exact model revision for preparation and scoring")
-                for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
-                    value = body["usage"][field]
-                    if type(value) is not int or value < 0:
-                        raise ValueError("Invalid usage")
-                    usage[field] += value
-                choice = body["choices"][0]
-                value = (choice["message"]["content"] or "").strip()
+                value, tokens = validated_response(row, model)
+                usage.update(tokens)
+                if outcomes is not None:
+                    outcomes[uid] = task.accepts(value)
                 valid = (
                     bool(re.fullmatch(r"0|-?[1-9][0-9]{0,11}", value))
                     if gsm8k
@@ -217,6 +273,42 @@ def score(model, paths, gsm8k=None):
         "suite": GSM_SHA256 if gsm8k else "foundry-54",
         "scores": counters,
         "usage": usage,
+    }
+
+
+def compare(baseline, candidate, before, after, gsm8k=None):
+    if baseline == candidate:
+        raise ValueError("Supply distinct model revisions")
+    left, right = {}, {}
+    first = score(baseline, before, gsm8k, outcomes=left)
+    second = score(candidate, after, gsm8k, outcomes=right)
+    groups = {}
+    changed = []
+    for uid, lang, task, prompt in questions(baseline, gsm8k):
+        old, new = left[uid], right[key(candidate, prompt)]
+        if old != new:
+            changed.append(
+                {
+                    "question": key("paired", prompt),
+                    "language": lang,
+                    "topic": task.topic,
+                    "change": "gain" if new else "regression",
+                }
+            )
+        for name in ("overall", lang, task.topic):
+            group = groups.setdefault(name, Counter(gains=0, regressions=0, both_correct=0, both_wrong=0))
+            if old == new:
+                group["both_correct" if old else "both_wrong"] += 1
+            else:
+                group["gains" if new else "regressions"] += 1
+    overall = groups["overall"]
+    delta = 100 * (overall["gains"] - overall["regressions"]) / len(left)
+    return {
+        "baseline": first,
+        "candidate": second,
+        "delta_percentage_points": round(delta, 4),
+        "paired": groups,
+        "changed": changed,
     }
 
 
@@ -278,6 +370,7 @@ def main():
     plan.add_argument("--seed", type=int, default=42)
     worker = modes.add_parser("worker")
     worker.add_argument("destination", type=Path)
+    worker.add_argument("--checkpoint", type=Path)
     worker.add_argument("--rank", type=int, required=True)
     worker.add_argument("--port", type=int, default=8000)
     worker.add_argument("--concurrency", type=int, default=4)
@@ -290,12 +383,20 @@ def main():
         mode.add_argument("--model", required=True)
     for mode in (plan, worker):
         mode.add_argument("--workers", type=int, default=1)
+    paired = modes.add_parser("compare")
+    paired.add_argument("--baseline", required=True)
+    paired.add_argument("--candidate", required=True)
+    paired.add_argument("--before", nargs="+", type=Path, required=True)
+    paired.add_argument("--after", nargs="+", type=Path, required=True)
+    paired.add_argument("--gsm8k", type=Path)
     args = vars(parser.parse_args())
     mode = args.pop("mode")
     if mode == "worker":
         print(json.dumps(asyncio.run(run(**args))))
     elif mode == "fetch":
         print(json.dumps(fetch_completed(**args)))
+    elif mode == "compare":
+        print(json.dumps(compare(**args)))
     elif mode == "prepare":
         print(json.dumps(prepare(**args)))
     else:
