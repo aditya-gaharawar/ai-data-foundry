@@ -412,11 +412,31 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
     );
   // A slow list refresh must not leave a successfully imported evaluation
   // missing from the feedback form's required select.
-  let delayEvaluationRefresh = true;
-  await page.route("**/api/v1/evaluations?limit=100", async (route) => {
-    if (delayEvaluationRefresh)
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-    await route.continue();
+  // Delay delivery of the real GET response. TanStack can cancel a refresh
+  // during the next mutation, which invalidates a pending Playwright route.
+  const refresh = await page.evaluateHandle(() => {
+    const original = window.fetch;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let count = 0;
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/api/v1/evaluations?limit=100")) {
+        count++;
+        const response = await original(input, init);
+        await pending;
+        init?.signal?.throwIfAborted();
+        return response;
+      }
+      return original(input, init);
+    };
+    return () => {
+      window.fetch = original;
+      release();
+      return count;
+    };
   });
   const importedResponse = page.waitForResponse(
     (response) =>
@@ -449,7 +469,8 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
   await expect(
     page.getByText("Bounded feedback proposal saved.", { exact: true }),
   ).toBeVisible();
-  delayEvaluationRefresh = false;
+  expect(await refresh.evaluate((release) => release())).toBeGreaterThan(0);
+  await refresh.dispose();
   await page
     .getByLabel("Feedback decision note", { exact: true })
     .fill("Reviewed bounded fixture recommendation, manual launch only");
@@ -465,7 +486,6 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
     page.getByText("Feedback decision saved.", { exact: true }),
   ).toBeVisible();
   await screenshot(page, "evaluation-diff-feedback-light");
-  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("Governance console records policy, legal hold, independent request, and SCIM revocation", async ({

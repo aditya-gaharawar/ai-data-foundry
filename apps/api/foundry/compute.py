@@ -440,7 +440,7 @@ def register(app):
                     "kind": job.kind,
                     "attempt": job.attempt,
                     "lease_token": token,
-                "lease_seconds": job.requirements["lease_seconds"],
+                    "lease_seconds": job.requirements["lease_seconds"],
                     "expires_at": job.lease_expires_at.isoformat(),
                     "artifact_url": f"/v1/compute/agent/jobs/{job.id}/artifact",
                 }
