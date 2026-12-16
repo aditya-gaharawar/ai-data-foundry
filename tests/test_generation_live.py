@@ -94,3 +94,23 @@ def test_drop_renderer(owners):
     states = [item["payload"]["simulation"]["state"] for item in frames]
     assert len(states) == 3 and max(s["impacts"] for s in states) == 1
     assert all(s["height_m"] >= 0.5 for s in states)
+
+
+@pytest.mark.integration
+def test_embedding_review(tmp_path):
+    import hashlib
+    import json
+
+    from foundry.diversity import inspect
+
+    path = tmp_path / "questions.jsonl"
+    path.write_text(
+        "".join(
+            json.dumps({"payload": {"prompt": text}, "license_policy": {"allowed_training_use": True}}) + "\n"
+            for text in ["What is 3 + 4?", "4+3", "4+3"]
+        )
+    )
+    report = inspect(path, hashlib.sha256(path.read_bytes()).hexdigest(), 0.95, None)
+    assert len(report["review_candidates"]) == 2 and all(
+        row["normalized_match"] for row in report["review_candidates"]
+    )

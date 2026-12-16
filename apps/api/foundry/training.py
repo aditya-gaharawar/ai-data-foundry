@@ -69,7 +69,11 @@ def convert(row, kind):
     raise ValueError("Unsupported training format")
 
 
-def export(source: Path, destination: Path, kind: str, sha256: str, shard_size: int = 1000):
+def export(
+    source: Path, destination: Path, kind: str, sha256: str, shard_size: int = 1000, encoding: str = "jsonl"
+):
+    if encoding not in {"parquet", "jsonl"}:
+        raise ValueError("Unsupported shard encoding")
     if not 1 <= shard_size <= 10000 or destination.exists():
         raise ValueError("Use a new destination and shard size from 1 to 10000")
     checksum = hashlib.sha256()
@@ -81,9 +85,24 @@ def export(source: Path, destination: Path, kind: str, sha256: str, shard_size: 
         folder = Path(scratch)
 
         def flush():
-            path = folder / f"part-{len(shards):05}.jsonl"
-            content = b"".join((json.dumps(item, ensure_ascii=False) + "\n").encode() for item in batch)
-            path.write_bytes(content)
+            path = folder / f"part-{len(shards):05}.{encoding}"
+            if encoding == "parquet":
+                import pyarrow as pa
+                import pyarrow.parquet as pq
+
+                # Arrow infers empty structs for parameterless tool arguments.
+                # Preserve heterogeneous action lists as canonical JSON.
+                records = [
+                    {**row, "steps": json.dumps(row["steps"], ensure_ascii=False)}
+                    if kind == "trajectory"
+                    else row
+                    for row in batch
+                ]
+                pq.write_table(pa.Table.from_pylist(records), path, compression="zstd")
+                content = path.read_bytes()
+            else:
+                content = b"".join((json.dumps(item, ensure_ascii=False) + "\n").encode() for item in batch)
+                path.write_bytes(content)
             shards.append(
                 {"path": path.name, "count": len(batch), "sha256": hashlib.sha256(content).hexdigest()}
             )
@@ -107,6 +126,7 @@ def export(source: Path, destination: Path, kind: str, sha256: str, shard_size: 
             flush()
         report = {
             "format": kind,
+            "encoding": encoding,
             "version_id": version,
             "source_sha256": sha256,
             "count": len(seen),
@@ -121,6 +141,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--encoding", choices=["jsonl", "parquet"], default="jsonl")
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--kind", choices=["sft", "dpo", "reward", "trajectory"], required=True)
     parser.add_argument("--shard-size", type=int, default=1000)
