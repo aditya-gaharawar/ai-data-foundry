@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import os
 import threading
 import time
 from collections import deque
@@ -92,4 +93,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 9100), Handler).serve_forever()
+    host = os.environ.get("FOUNDRY_RECEIVER_HOST", "0.0.0.0")
+    ThreadingHTTPServer((host, 9100), Handler).serve_forever()

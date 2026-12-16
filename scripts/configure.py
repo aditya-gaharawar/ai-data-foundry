@@ -1,5 +1,6 @@
 """Generate ignored, machine-local credentials without printing values."""
 
+import os
 import secrets
 from pathlib import Path
 
@@ -22,8 +23,8 @@ if not path.exists():
             )
             + "\n"
         )
-    path.write_text(content)
-    path.chmod(0o600)
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "w") as stream:
+        stream.write(content)
     print("Created .env with private local credentials. No credential values were printed.")
 else:
     print("Using existing .env.")

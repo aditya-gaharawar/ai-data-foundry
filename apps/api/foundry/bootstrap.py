@@ -35,6 +35,8 @@ IMAGE_SCHEMA = {
 
 
 def main():
+    if not settings().local:
+        raise RuntimeError("Demo provisioning is restricted to local workspaces.")
     initialize()
     with Session.begin() as db:
         for org_name, email, name in [

@@ -452,8 +452,8 @@ def session_info(db, user, token, actor=None):
             for member, org in memberships
         ],
         "csrf_token": csrf,
-        "environment": "local",
-        "demo_data": True,
+        "environment": settings().app_env,
+        "demo_data": settings().local,
     }
 
 
@@ -484,7 +484,7 @@ def login(body: s.Login, request: Request, response: Response, db: DB):
     )
     db.commit()
     response.set_cookie(
-        "foundry_session", token, max_age=43200, httponly=True, samesite="lax", secure=False, path="/"
+        "foundry_session", token, max_age=43200, httponly=True, samesite="lax", secure=not settings().local
     )
     return info
 
@@ -505,7 +505,7 @@ def logout(request: Request, response: Response, db: DB):
     if record:
         db.delete(record)
     db.commit()
-    response.delete_cookie("foundry_session", path="/")
+    response.delete_cookie("foundry_session", path="/", secure=not settings().local)
 
 
 @app.get("/v1/me", tags=["Identity"])
@@ -1559,7 +1559,7 @@ def overview(p: Auth, db: DB):
         "recent_runs": [public(record) for record in recent],
         "worker": "READY" if worker_ready else "UNAVAILABLE",
         "usage": usage(p, db),
-        "local_webhook_url": settings().local_webhook_url,
+        "local_webhook_url": settings().local_webhook_url if settings().local else "",
         "capabilities": {
             "text_cpu": worker_ready,
             "model_providers": "SEE_PROVIDER_CATALOG",

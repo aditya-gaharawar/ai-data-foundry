@@ -676,7 +676,7 @@ async def schedule_dispatch():
 
 
 async def main():
-    client = await Client.connect(settings().temporal_address)
+    client = await Client.connect(settings().temporal_address, tls=not settings().local)
     async with Worker(
         client,
         task_queue="foundry-cpu",

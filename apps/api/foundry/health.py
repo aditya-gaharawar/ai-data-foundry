@@ -50,7 +50,7 @@ async def check_object_storage():
 
 
 async def check_workflow():
-    connection = await Client.connect(settings().temporal_address)
+    connection = await Client.connect(settings().temporal_address, tls=not settings().local)
     await connection.workflow_service.get_system_info(GetSystemInfoRequest(), timeout=timedelta(seconds=2))
 
 
