@@ -15,6 +15,7 @@ from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
+from .compute import expire_leases
 from .config import settings
 from .curation import frozen_input, image_exports
 from .db import Session, now, uid
@@ -687,6 +688,7 @@ async def deliver():
 def record_heartbeat():
     with Session.begin() as db:
         db.merge(Heartbeat(name="cpu", seen_at=now()))
+        expire_leases(db)
 
 
 async def heartbeat():

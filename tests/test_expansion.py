@@ -539,6 +539,7 @@ def test_real_agent_execution_and_expired_lease_fencing(local_client, versions_p
     assert result.returncode == 0, result.stderr
     completed = client.get(f"/v1/compute/jobs/{job['id']}").json()
     assert completed["status"] == "SUCCEEDED" and completed["attempt"] == 2
+    assert completed["error"] is None
     assert completed["result"]["verified_by_api"]
     post(client, f"/compute/agents/{agent['id']}/revoke", {}, expected=200)
     assert (
