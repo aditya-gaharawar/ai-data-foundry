@@ -1,5 +1,9 @@
 name: Local core verification
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [production/foundry-hardening]
 permissions:
   contents: read
 jobs:
@@ -34,6 +38,7 @@ jobs:
       - run: make test-e2e
       - run: make smoke
       - run: uv run python scripts/verify_fresh_database.py
+      - run: uv run python scripts/stop.py
       - run: pnpm build
       - name: Preserve screenshots
         if: always()
