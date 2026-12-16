@@ -331,12 +331,7 @@ function LoginPage() {
             Sign in <ArrowRight size={14} />
           </Button>
           <div className="login-disclaimer">
-            <span className="local-badge">LOCAL · DEMO DATA</span>
-            <p style={{ marginTop: 10 }}>
-              Use an account provisioned by your workspace administrator.
-              Development credentials are stored in your private local
-              configuration.
-            </p>
+            Need access? Contact your workspace administrator.
           </div>
         </form>
       </div>
@@ -538,7 +533,7 @@ function Workspace({
     page = <OverviewPage onCreate={() => setCreate(true)} />;
   else if (path[0] === "datasets")
     page = path[1] ? (
-      <DatasetDetail id={path[1]} />
+      <DatasetDetail key={path[1]} id={path[1]} />
     ) : projects.isPending ? (
       <Loading />
     ) : !projects.data ? null : !projects.data.items.length ? (
@@ -562,7 +557,7 @@ function Workspace({
   else if (path[0] === "workflows")
     page = path[1] ? <WorkflowEditor id={path[1]} /> : <WorkflowsPage />;
   else if (path[0] === "runs")
-    page = path[1] ? <RunDetail id={path[1]} /> : <RunsPage />;
+    page = path[1] ? <RunDetail key={path[1]} id={path[1]} /> : <RunsPage />;
   else if (path[0] === "developers") page = <ApiDocsPage />;
   else if (path[0] === "teacher") page = <TeacherStudio />;
   else if (path[0] === "simulations") page = <SimulationStudio />;

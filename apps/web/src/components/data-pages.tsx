@@ -319,6 +319,9 @@ export function DatasetDetail({ id }: { id: string }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [progress, setProgress] = useState(0);
+  const selected =
+    versions.data?.items.find((version) => version.id === versionId) ||
+    versions.data?.items[0];
   const samples = useResource<{
     items: {
       sample_id: string;
@@ -329,11 +332,10 @@ export function DatasetDetail({ id }: { id: string }) {
     total: number;
     next_offset: number | null;
   }>(
-    `/datasets/${id}/samples?limit=10&offset=${offset}${versionId ? `&version_id=${versionId}` : ""}`,
+    `/datasets/${id}/samples?limit=10&offset=${offset}&version_id=${selected?.id ?? ""}`,
+    false,
+    Boolean(selected) && tab === "Samples",
   );
-  const selected =
-    versions.data?.items.find((version) => version.id === versionId) ||
-    versions.data?.items[0];
   useEffect(() => {
     if (query.data) {
       setName(query.data.name);
@@ -497,7 +499,16 @@ export function DatasetDetail({ id }: { id: string }) {
                   </select>
                 )}
               </div>
-              {!samples.data?.items.length ? (
+              {versions.isPending || (selected && samples.isPending) ? (
+                <Loading />
+              ) : versions.error || samples.error ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => void (versions.error ? versions.refetch() : samples.refetch())}
+                >
+                  Retry sample preview
+                </Button>
+              ) : !samples.data?.items.length ? (
                 <Empty
                   icon={FileJson2}
                   title="No published samples yet"
@@ -604,9 +615,10 @@ export function DatasetDetail({ id }: { id: string }) {
                       <Button
                         variant="ghost"
                         disabled={samples.data.next_offset === null}
-                        onClick={() =>
-                          setOffset(samples.data?.next_offset || 0)
-                        }
+                        onClick={() => {
+                        setVersionId(selected?.id ?? "");
+                        setOffset(samples.data?.next_offset ?? 0);
+                      }}
                       >
                         Next
                       </Button>
@@ -1087,8 +1099,13 @@ export function RunsPage() {
   );
 }
 
+function isTerminal(run?: Run) {
+  return !!run && ["SUCCEEDED", "FAILED", "CANCELLED"].includes(run.status);
+}
+
 export function RunDetail({ id }: { id: string }) {
-  const query = useResource<Run>(`/runs/${id}`, true);
+  const query = useResource<Run>(`/runs/${id}`, (run) => !isTerminal(run));
+  const terminal = isTerminal(query.data);
   const logs = useResource<{
     items: {
       id: string;
@@ -1096,7 +1113,7 @@ export function RunDetail({ id }: { id: string }) {
       event_type: string;
       created_at: string;
     }[];
-  }>(`/runs/${id}/events`, true);
+  }>(`/runs/${id}/events?limit=${terminal ? 1000 : 200}`, !terminal, !!query.data);
   const { call, organization, toast } = useWorkspace();
   const action = useAction();
   const client = useQueryClient();
@@ -1104,7 +1121,6 @@ export function RunDetail({ id }: { id: string }) {
   if (query.isPending) return <Loading />;
   if (!query.data) return <ErrorNotice error={query.error} />;
   const run = query.data;
-  const terminal = ["SUCCEEDED", "FAILED", "CANCELLED"].includes(run.status);
   return (
     <>
       <PageHeader
@@ -1174,7 +1190,7 @@ export function RunDetail({ id }: { id: string }) {
         </Link>
         <Copy value={id} label="Copy run ID" />
       </div>
-      <ErrorNotice error={action.error || logs.error} />
+      <ErrorNotice error={action.error || query.error || logs.error} />
       {run.error && <ErrorNotice error={new Error(run.error)} />}
       <div className="stats">
         <div className="stat">

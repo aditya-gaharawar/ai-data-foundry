@@ -17,13 +17,20 @@ export function useWorkspace() {
   if (!value) throw new Error("Workspace provider is missing.");
   return value;
 }
-export function useResource<T>(path: string, poll = false, enabled = true) {
+export function useResource<T>(
+  path: string,
+  poll: boolean | ((data: T | undefined) => boolean) = false,
+  enabled = true,
+) {
   const { call, organization } = useWorkspace();
   return useQuery({
     queryKey: [organization.id, path],
     queryFn: ({ signal }) => call<T>(path, { signal }),
     enabled,
-    refetchInterval: poll ? 2000 : false,
+    refetchInterval: (query) => {
+      const active = typeof poll === "function" ? poll(query.state.data) : poll;
+      return active ? 2000 : false;
+    },
   });
 }
 
