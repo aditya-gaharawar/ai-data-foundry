@@ -302,3 +302,21 @@ screenshots or application-level checks are available. CI is manual. Pending
 checks include make lint, make test, make test-integration, make test-security,
 make test-e2e, make smoke, pnpm build and the curation benchmark on both commits.
 No deployment or external provider work was performed.
+
+## Production hardening branch
+
+Started from 072bdc1 on production/foundry-hardening. No hosted target was
+provisioned. Existing accounts, contracts and published objects are retained.
+The branch adds a reversible index migration. Run it during a maintenance window.
+
+GitHub Actions run 49733458707, static job 153204806521 on df7b9e6
+- Ruff checks, TypeScript checks, unit tests and Next.js build exited 0.
+- 62 tests passed in the unit selection. Integration and security tests run separately.
+- The original e59b234 implementation and the branch produced matching report
+  hashes on eight benchmark cases. Median of seven 500-row runs in milliseconds
+  was 391.70 to 16.69 for distinct data, 9.34 to 2.23 for exact repeats,
+  451.63 to 224.99 for a shared prefix and 15.55 to 12.40 for near repeats.
+- Earlier runner findings included unsorted imports, index formatting, Blender
+  archive root handling and host CA mount portability. Consult the exact head
+  run for final service, browser and container status. No staging or production
+  sign-off is implied.
