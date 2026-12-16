@@ -740,18 +740,25 @@ def test_holdout_hidden_from_training_key_and_contamination_blocked(local_client
     client = local_client
     seed = int(uuid.uuid4().hex[:7], 16)
     protected, version, _, _ = build(client, count=2, seed=seed, name="Protected held-out answers")
+    key = post(client, "/api-keys", {"name": "Training reader", "scopes": ["datasets:read"]})
+    headers = {"Authorization": "Bearer " + key["secret"], "Idempotency-Key": uuid.uuid4().hex}
+    payload = {"version_id": version["id"]}
+    with httpx.Client(base_url="http://localhost:8000", headers=headers, trust_env=False) as reader:
+        created = reader.post("/v1/exports", json=payload)
+        assert created.status_code == 202
+        assert reader.post("/v1/exports", json=payload).json() == created.json()
     post(
         client,
         f"/governance/datasets/{protected['id']}",
         {"expected_revision": 1, "action": "protect_holdout", "note": "Only evaluators may view solutions"},
         expected=200,
     )
-    key = post(client, "/api-keys", {"name": "Training reader", "scopes": ["datasets:read"]})
     with httpx.Client(
         base_url="http://localhost:8000",
         headers={"Authorization": "Bearer " + key["secret"]},
         trust_env=False,
     ) as training:
+        assert training.post("/v1/exports", json=payload, headers=headers).status_code == 403
         assert training.get(f"/v1/datasets/{protected['id']}/samples").status_code == 403
         assert training.get(f"/v1/versions/{version['id']}/distribution").status_code == 403
         assert protected["id"] not in json.dumps(training.get("/v1/datasets?limit=100").json())

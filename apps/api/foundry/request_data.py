@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session as DBSession
 from .config import settings
 from .db import session, uid
 from .errors import Problem
-from .models import Audit, Dataset, Idempotency, Run
+from .models import Audit, Dataset, Evaluation, Idempotency, Run, Version
 from .security import Principal, canonical, principal, read_token, signed_token
 
 DB = Annotated[DBSession, Depends(session)]
@@ -141,7 +141,19 @@ def replay(db: DBSession, p: Principal, request: Request, payload: dict) -> JSON
     if record:
         if record.request_hash != request.state.idempotency[1]:
             raise Problem(409, "IDEMPOTENCY_CONFLICT", "This key was already used with another payload.")
-        return JSONResponse(status_code=record.status_code, content=record.response)
+        # Idempotency preserves a result, never a past permission. Re-read the
+        # current dataset policy even for responses recorded by older releases.
+        value = record.response
+        if operation == "POST /v1/datasets":
+            get(db, Dataset, value["id"], p.organization_id)
+        elif value.get("dataset_id"):
+            governance = operation.startswith("POST /v1/governance/")
+            get(db, Dataset, value["dataset_id"], p.organization_id, include_erased=governance)
+        elif value.get("version_id"):
+            get(db, Version, value["version_id"], p.organization_id)
+        elif value.get("evaluation_id"):
+            get(db, Evaluation, value["evaluation_id"], p.organization_id)
+        return JSONResponse(status_code=record.status_code, content=value)
     return None
 
 
