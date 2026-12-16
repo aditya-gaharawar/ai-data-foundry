@@ -132,3 +132,19 @@ For previously authorized OpenAI Batch jobs, supply a read-only project key thro
 ```sh
 uv run python scripts/model_trials.py fetch --model "$BASE_REVISION" --gsm8k gsm8k-test.jsonl "$BATCH_A" "$BATCH_B"
 ```
+
+### Resume and compare model trials
+
+For a long worker run, add `--checkpoint /private/trial-01/rank-0` to the worker command. Choose a private directory unique to the model revision, experiment and rank. Repeat the identical command after an interruption. Confirm the same weights are still served. Each validated result is written once under a hash of the complete request. Restart checks the saved response checksum, question ID, model revision and usage before reusing a result. A corrupted checkpoint stops the run. Inspect it and use a fresh directory if necessary. Never share a directory between concurrent workers.
+
+The final JSONL appears only when the shard completes. Publication requires hard-link support. A crash after a request reaches the server but before its result is saved can cause that request to run again. Checkpoint files contain raw model outputs. Apply the same access controls and retention limits as the final data. Checksums detect accidental changes and cannot authenticate a malicious writer.
+
+Compare baseline and candidate results with the exact served revisions. Add the same `--gsm8k gsm8k-test.jsonl` option for external test data. Input ordering and shard counts may differ.
+
+```sh
+uv run python scripts/model_trials.py compare \
+  --baseline "$BASE_REVISION" --candidate "$TUNED_REVISION" \
+  --before base-0.jsonl base-1.jsonl --after candidate-0.jsonl candidate-1.jsonl
+```
+
+The comparison requires complete question coverage once per model. It reports the candidate accuracy change in percentage points, token totals and paired counts by skill and language. Changed questions are identified by a model-independent digest. Gains and regressions can cancel out in the overall mean, so review both. Run separate trials for different seeds and record each checkpoint digest alongside the results.

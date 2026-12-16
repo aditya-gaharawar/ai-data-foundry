@@ -350,3 +350,9 @@ Both 19a6322 workflows passed the stronger browser assertion, including reload. 
 ### Schedule input normalization
 
 PR run 49837899311 passed while the push run 49837881587 failed on Playwright filling the exact-minute value 2026-12-16T21:28:00. The test helper now follows datetime-local normalization by omitting zero seconds. A browser regression test checks round trips on both sides of midnight and at exact minutes. All 86,400 second offsets in a local Node round-trip check passed. Existing schedule assertions and production timing are unchanged.
+
+## Resumable evaluation and paired model comparisons
+
+Baseline 7be4f66 passed GitHub Actions runs 49844980162 and 49844960297. Added opt-in worker checkpoints, atomic JSONL publication and a compare command for complete result sets. No new public route or production configuration. See docs/runbooks/generation.md for usage and storage boundaries.
+
+Ruff formatting and lint on scripts/model_trials.py and tests/test_trials.py exited 0. PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_{generation,training,trials,environments}.py exited 0 with 28 passed. Protocol fixtures demonstrated interrupted recovery, tamper detection and order-independent comparison. No new external inference, paid training or GPU evaluation ran. See the head CI run for full service verification.
