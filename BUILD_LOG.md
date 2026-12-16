@@ -346,3 +346,7 @@ Push workflow 49832984333 failed the browser assertion for a newly revoked provi
 ### Holdout isolation
 
 Both 19a6322 workflows passed the stronger browser assertion, including reload. The push security run 49835319001 caught an existing training overlap during holdout setup. Replaced random addition fixtures with separate verified algebra bands for the integration, security and browser holdouts. Added a negative test that deliberately publishes identical inputs twice and requires HOLDOUT_ALREADY_CONTAMINATED. The post-protection training, search and export rejection assertions remain enforced. No admission checks or production data were changed.
+
+### Schedule input normalization
+
+PR run 49837899311 passed while the push run 49837881587 failed on Playwright filling the exact-minute value 2026-12-16T21:28:00. The test helper now follows datetime-local normalization by omitting zero seconds. A browser regression test checks round trips on both sides of midnight and at exact minutes. All 86,400 second offsets in a local Node round-trip check passed. Existing schedule assertions and production timing are unchanged.
