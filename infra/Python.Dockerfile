@@ -9,8 +9,9 @@ COPY contracts contracts
 COPY scripts scripts
 COPY alembic.ini ./
 RUN --mount=type=secret,id=system_ca \
-    PIP_CERT=/run/secrets/system_ca pip install --no-cache-dir uv==0.13.4 && \
-    SSL_CERT_FILE=/run/secrets/system_ca uv sync --frozen --no-dev --no-editable && \
+    if [ -f /run/secrets/system_ca ]; then export PIP_CERT=/run/secrets/system_ca SSL_CERT_FILE=/run/secrets/system_ca; fi && \
+    pip install --no-cache-dir uv==0.13.4 && \
+    uv sync --frozen --no-dev --no-editable && \
     useradd --uid 10001 --create-home foundry
 ENV PATH="/app/.venv/bin:$PATH"
 USER foundry

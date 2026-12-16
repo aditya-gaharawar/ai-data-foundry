@@ -187,7 +187,7 @@ def readiness(db, org):
             ),
             (
                 "production_identity",
-                "SSO/IdP and hardened production session deployment are unconfigured; auth is local only.",
+                "Hosted account policies and transport must be verified against the target environment.",
             ),
             (
                 "independent_security_review",
@@ -201,7 +201,7 @@ def readiness(db, org):
                 "external_compute_and_providers",
                 "Paid model providers, Kubernetes/Kueue, Slurm and certified RTX Isaac runtimes are unconfigured.",
             ),
-            ("remote_ci_and_review", "No Git remote or hosted CI/reviewer is configured."),
+            ("remote_ci_and_review", "Attach the exact revision CI result and independent release review."),
             ("production_sla", "Local bounded measurements cannot establish a production availability SLA."),
         )
     ]

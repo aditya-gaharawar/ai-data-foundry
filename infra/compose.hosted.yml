@@ -4,7 +4,6 @@ x-server: &server
   build:
     context: ..
     dockerfile: infra/Python.Dockerfile
-    secrets: [system_ca]
   env_file: ${FOUNDRY_ENV_FILE:?Use an absolute path to the private environment file}
   environment:
     APP_ENV: ${APP_ENV}
@@ -45,7 +44,6 @@ services:
     build:
       context: ..
       dockerfile: infra/Web.Dockerfile
-      secrets: [system_ca]
     depends_on:
       api:
         condition: service_healthy
@@ -57,6 +55,3 @@ services:
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-secrets:
-  system_ca:
-    file: ${SYSTEM_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}

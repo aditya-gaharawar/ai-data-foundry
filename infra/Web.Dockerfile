@@ -2,12 +2,14 @@
 FROM node:24-alpine@sha256:4eefa1bfce4197942661ef9148247d779ddf1bb0ee006d3294a467609de60724 AS build
 WORKDIR /app
 RUN --mount=type=secret,id=system_ca \
-    NODE_EXTRA_CA_CERTS=/run/secrets/system_ca npm install -g pnpm@11.25.0
+    if [ -f /run/secrets/system_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/system_ca; fi && \
+    npm install -g pnpm@11.25.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY apps/web/package.json apps/web/package.json
 COPY packages/sdk-ts/package.json packages/sdk-ts/package.json
 RUN --mount=type=secret,id=system_ca \
-    NODE_EXTRA_CA_CERTS=/run/secrets/system_ca pnpm install --frozen-lockfile
+    if [ -f /run/secrets/system_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/system_ca; fi && \
+    pnpm install --frozen-lockfile
 COPY apps/web apps/web
 COPY packages/sdk-ts packages/sdk-ts
 ENV NEXT_TELEMETRY_DISABLED=1
