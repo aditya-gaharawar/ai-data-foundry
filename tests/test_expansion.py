@@ -372,7 +372,8 @@ def build(client, source=None, config=None, *, count=3, seed=None, modality="tex
 
 
 @pytest.mark.integration
-def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners):
+@pytest.mark.parametrize(("seed", "tokens"), [(17, 128), (42, 256)])
+def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners, seed, tokens):
     client = local_client
     catalog = client.get("/v1/providers/catalog").json()["items"]
     model = next(item for item in catalog if item["kind"] == "local.gguf")
@@ -398,8 +399,8 @@ def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners):
             "connection_id": connection["id"],
             "instructions": "Write one short instruction and answer about numbers.",
             "count": 1,
-            "max_output_tokens": 128,
-            "seed": 17,
+            "max_output_tokens": tokens,
+            "seed": seed,
         },
         count=1,
     )

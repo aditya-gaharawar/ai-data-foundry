@@ -21,7 +21,8 @@ def main():
         "required": ["prompt", "response"],
         "additionalProperties": False,
     }
-    max_chars = min(512, max(8, request["max_output_tokens"] // 2))
+    # Leave room for both field names, quotes and multi-token characters.
+    max_chars = max(8, (request["max_output_tokens"] - 24) // 3)
     generation_schema = {
         **schema,
         "properties": {name: {**spec, "maxLength": max_chars} for name, spec in schema["properties"].items()},
@@ -62,7 +63,8 @@ def main():
             value = json.loads(result["choices"][0]["message"]["content"])
         except (ValueError, TypeError):
             raise SystemExit(42) from None
-        Draft202012Validator(schema).validate(value)
+        if not Draft202012Validator(schema).is_valid(value):
+            raise SystemExit(43)
         samples.append(value)
         for key in usage:
             usage[key] += result["usage"][key]

@@ -115,7 +115,15 @@ async function generate(
 async function waitRun(page: Page, id: string) {
   await expect
     .poll(
-      async () => (await api<{ status: string }>(page, `/runs/${id}`)).status,
+      async () => {
+        const run = await api<{ status: string; error?: string }>(
+          page,
+          `/runs/${id}`,
+        );
+        if (run.status === "FAILED" || run.status === "CANCELLED")
+          throw new Error(`Run ${id} ${run.status}: ${run.error}`);
+        return run.status;
+      },
       { timeout: 180000 },
     )
     .toBe("SUCCEEDED");

@@ -698,9 +698,7 @@ small {
   font-weight: 500;
   border: 1px solid transparent;
   white-space: nowrap;
-  transition:
-    background 0.14s,
-    opacity 0.14s;
+  transition: background 0.14s, border-color 0.14s;
 }
 .button.primary {
   background: var(--solid);
@@ -724,7 +722,11 @@ small {
   border-color: var(--red);
 }
 .button:hover:not(:disabled) {
-  opacity: 0.83;
+  border-color: currentColor;
+}
+.button.ghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
 .icon-button {
   height: 29px;
