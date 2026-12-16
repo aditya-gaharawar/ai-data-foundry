@@ -3,10 +3,17 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [production/foundry-hardening]
+    branches: [main, production/foundry-hardening]
 permissions:
   contents: read
 jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scripts/release.sh
+      - run: APP_ENV=staging FOUNDRY_ENV_FILE=/dev/null bash scripts/release.sh build
   static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,6 +80,7 @@ jobs:
       - run: make test-security
       - run: make test-e2e
       - run: make smoke
+      - run: make scan-security
       - run: uv run python scripts/verify_fresh_database.py
       - run: uv run python scripts/stop.py
       - run: pnpm build
