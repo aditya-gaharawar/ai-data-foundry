@@ -22,7 +22,16 @@ import httpx
 from foundry.automation import MAINTENANCE_LOCK
 from foundry.config import settings
 from foundry.db import Session, now
-from foundry.models import Base, ComputeJob, Dataset, Organization, Run, Version, WorkflowSchedule
+from foundry.models import (
+    Base,
+    ComputeJob,
+    Dataset,
+    ErasureRequest,
+    Organization,
+    Run,
+    Version,
+    WorkflowSchedule,
+)
 from foundry.operations import sign_proof, source_fingerprint
 from foundry.security import canonical
 from foundry.storage import client
@@ -116,6 +125,8 @@ def bounded_load(requests=60, concurrency=4):
 
 
 def restore_drill():
+    if not settings().local:
+        raise RuntimeError("The isolated restore drill requires a local workspace.")
     identity = uuid.uuid4().hex[:12]
     database, bucket = "foundry_recovery_" + identity, "foundry-recovery-" + identity
     root = Path(".local/backups")
@@ -153,9 +164,12 @@ def restore_drill():
                 .select_from(ComputeJob)
                 .where(ComputeJob.status.in_(["QUEUED", "LEASED"]))
             )
+            active += db.scalar(
+                select(func.count()).select_from(ErasureRequest).where(ErasureRequest.status == "ERASING")
+            )
             if active:
                 raise RuntimeError(
-                    "Pause/cancel active schedules and finish/cancel dataset and compute jobs before a consistent local drill."
+                    "Pause schedules and let runs, erasures and compute jobs finish before the restore drill."
                 )
             counts = {
                 table.name: db.scalar(select(func.count()).select_from(table))
@@ -164,7 +178,7 @@ def restore_drill():
                 not in {
                     "rate_limits",
                     "heartbeats",
-                    "login_sessions",
+                    "sessions",
                     "idempotency",
                     "audit_events",
                     "webhook_deliveries",
