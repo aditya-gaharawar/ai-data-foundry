@@ -47,7 +47,8 @@ def generate(request, llm):
                 {"role": "user", "content": message},
             ],
             max_tokens=limit,
-            temperature=0.2,
+            temperature=request["temperature"],
+            top_p=request["top_p"],
         )
         for key in usage:
             usage[key] += result["usage"][key]
@@ -56,6 +57,16 @@ def generate(request, llm):
             raise SystemExit(42)
         return text.strip()
 
+    if "review" in request:
+        reviews = [
+            complete(
+                "Independently critique the proposed answer. Explain any error in one sentence.",
+                json.dumps(item),
+                min(budget, 96),
+            )
+            for item in request["review"]
+        ]
+        return llm, {"reviews": reviews, "usage": usage}
     # Both fields come from the model. Encode the envelope in Python so JSON
     # quoting and punctuation never consume the user's completion allowance.
     for index in range(request["count"]):

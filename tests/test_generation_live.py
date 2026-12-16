@@ -24,3 +24,47 @@ def test_curriculum_publication(owners):
     report = result["version"]["manifest"]["quality"]["curriculum"]
     assert report["verified"] == 24 and report["languages"] == {"en": 16, "hi": 8}
     assert owners[1].get(f"/v1/datasets/{data['id']}/samples").status_code == 404
+
+
+@pytest.mark.integration
+def test_local_critic_records_evidence(owners):
+    owner = owners[0]
+    model = owner.get("/v1/providers/catalog").json()["items"][0]
+    connection = post(
+        owner,
+        "/providers",
+        {
+            "name": "Review test",
+            "kind": "local.gguf",
+            "model_ref": model["model_ref"],
+            "permitted_training_use": True,
+            "consent_to_processing": True,
+            "terms_version": "Apache-2.0",
+            "rights_evidence": "Synthetic test with pinned local weights.",
+        },
+    )
+    data, project = dataset(owner, "Critique evidence")
+    recipe = definition(1)
+    recipe["nodes"][0].update(
+        type="teacher",
+        config={
+            "connection_id": connection["id"],
+            "critic_id": connection["id"],
+            "instructions": "Write one short instruction and answer about numbers.",
+            "seed": 17,
+            "max_output_tokens": 128,
+        },
+    )
+    saved = post(owner, "/recipes", {"project_id": project, "definition": recipe})
+    run = post(
+        owner,
+        "/runs",
+        {"dataset_id": data["id"], "recipe_revision_id": saved["revision"]["id"], "max_budget_usd": 1},
+        expected=202,
+    )
+    result = wait(owner, run["id"], timeout=240)
+    assert result["status"] == "SUCCEEDED", result.get("error")
+    source = result["version"]["manifest"]["source_execution"]
+    assert source["critic"]["same_weights"] and source["critic"]["usage"]["completion_tokens"] > 0
+    sample = owner.get(f"/v1/datasets/{data['id']}/samples").json()["items"][0]
+    assert sample["payload"]["critic_note"] and sample["review_status"] == "UNREVIEWED_MODEL"

@@ -35,6 +35,9 @@ class TeacherConfig(Strict):
     instructions: str = Field(min_length=1, max_length=4000)
     count: int = Field(default=1, ge=1, le=10)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    temperature: float = Field(default=0.2, ge=0, le=1.5, allow_inf_nan=False)
+    top_p: float = Field(default=0.95, gt=0, le=1, allow_inf_nan=False)
+    critic_id: str | None = Field(default=None, min_length=1, max_length=64)
     max_output_tokens: int = Field(default=256, ge=32, le=512)
 
 
@@ -61,7 +64,7 @@ class ProviderOut(BaseModel):
 
 
 @lru_cache(maxsize=4)
-def _verified_manifest(path: str, stamp: int, size: int):
+def _verified_manifest(path: str, stamp: int, size: int, model_stamp: int, model_size: int):
     manifest = json.loads(Path(path).read_text())
     root = Path.cwd().resolve()
     model = (root / manifest["path"]).resolve()
@@ -78,16 +81,35 @@ def _verified_manifest(path: str, stamp: int, size: int):
     return manifest
 
 
-def local_model():
+def load_model(path):
     try:
-        path = Path(settings().local_model_manifest).resolve()
+        path = path.resolve()
         stat = path.stat()
         if importlib.util.find_spec("llama_cpp") is None:
             raise ValueError("The optional local-model runtime is not installed.")
         __import__("llama_cpp")
-        return _verified_manifest(str(path), stat.st_mtime_ns, stat.st_size)
+        weights = Path(json.loads(path.read_text())["path"]).resolve()
+        if not weights.is_relative_to(Path(".local/models").resolve()):
+            return None
+        info = weights.stat()
+        return _verified_manifest(str(path), stat.st_mtime_ns, stat.st_size, info.st_mtime_ns, info.st_size)
     except (OSError, ValueError, KeyError, json.JSONDecodeError, ImportError, RuntimeError):
         return None
+
+
+def models():
+    primary = Path(settings().local_model_manifest)
+    found = {}
+    for path in [primary, *sorted(primary.parent.glob("*.manifest.json"))]:
+        model = load_model(path)
+        if model and isinstance(model.get("model_ref"), str):
+            found.setdefault(model["model_ref"], model)
+    return found
+
+
+def local_model(ref=None):
+    registry = models()
+    return registry.get(ref) if ref is not None else next(iter(registry.values()), None)
 
 
 def provider_state(record):
@@ -101,7 +123,7 @@ def provider_state(record):
             "capabilities": capabilities,
         }
     if record.kind == "local.gguf":
-        model = local_model()
+        model = local_model(record.model_ref)
         if model and model["model_ref"] == record.model_ref:
             return {
                 "state": "READY",
@@ -130,10 +152,10 @@ def require_provider(record, expected):
         )
 
 
-def infer_local(config, heartbeat, cancelled, tenant):
+def infer_local(config, heartbeat, cancelled, tenant, ref):
     from .inference_pool import pool
 
-    model = local_model()
+    model = local_model(ref)
     if not model:
         raise Problem(409, "PROVIDER_NOT_READY", "The pinned local inference runtime is unavailable.")
     return pool.generate(tenant, model, config, heartbeat, cancelled)
@@ -162,6 +184,18 @@ def register(app):
                     if model
                     else "Run make local-model; weights and runtime are optional.",
                 },
+                *[
+                    {
+                        "kind": "local.gguf",
+                        "model_ref": ref,
+                        "state": "READY",
+                        "license": "Apache-2.0",
+                        "capabilities": ["structured_text"],
+                        "reason": "Operator-installed verified local weights.",
+                    }
+                    for ref in models()
+                    if model and ref != model["model_ref"]
+                ],
                 {
                     "kind": "http.structured",
                     "state": "BLOCKED_EXTERNAL",

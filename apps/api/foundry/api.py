@@ -737,6 +737,8 @@ def create_recipe(body: s.RecipeCreate, request: Request, p: Auth, db: DB):
         get(db, Curation, order[0]["config"]["curation_id"], p.organization_id)
     elif order[0]["type"] in {"teacher", "image_generate"}:
         get(db, ProviderConnection, order[0]["config"]["connection_id"], p.organization_id)
+        if critic := order[0]["config"].get("critic_id"):
+            get(db, ProviderConnection, critic, p.organization_id)
     record = Recipe(
         id=uid("rcp"),
         organization_id=p.organization_id,
@@ -771,6 +773,8 @@ def revise_recipe(recipe_id: str, body: dict, request: Request, p: Auth, db: DB)
         get(db, Curation, order[0]["config"]["curation_id"], p.organization_id)
     elif order[0]["type"] in {"teacher", "image_generate"}:
         get(db, ProviderConnection, order[0]["config"]["connection_id"], p.organization_id)
+        if critic := order[0]["config"].get("critic_id"):
+            get(db, ProviderConnection, critic, p.organization_id)
     record = RecipeRevision(
         id=uid("rev"),
         organization_id=p.organization_id,
@@ -796,6 +800,10 @@ def estimate(db, p, revision):
         )
         connection = get(db, ProviderConnection, config.connection_id, p.organization_id)
         require_provider(connection, "structured_text" if order[0]["type"] == "teacher" else "image")
+        if isinstance(config, TeacherConfig) and config.critic_id:
+            require_provider(
+                get(db, ProviderConnection, config.critic_id, p.organization_id), "structured_text"
+            )
         count = config.count
     elif order[0]["type"] == "simulate":
         from .simulations import SimulationConfig, require_simulator

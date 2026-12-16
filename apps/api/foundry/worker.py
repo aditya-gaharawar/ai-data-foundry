@@ -404,6 +404,18 @@ def publish_run(run_id: str):
             )
             try:
                 require_provider(connection, "structured_text" if source_kind == "teacher" else "image")
+                if critic_id := order[0]["config"].get("critic_id"):
+                    critic = db.scalar(
+                        select(ProviderConnection)
+                        .where(
+                            ProviderConnection.id == critic_id,
+                            ProviderConnection.organization_id == run.organization_id,
+                        )
+                        .with_for_update()
+                    )
+                    if not critic:
+                        raise Problem(403, "PROVIDER_REVOKED", "Critic unavailable.")
+                    require_provider(critic, "structured_text")
             except Problem as error:
                 terminate(db, run, "FAILED", error.code, error.message)
                 return
