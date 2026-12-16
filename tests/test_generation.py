@@ -53,3 +53,36 @@ def test_prompt_keys():
     )
     assert prompt_key({"prompt": "Example 3: What is 4 + 8?"}) == prompt_key({"prompt": "8+4"})
     assert prompt_key({"prompt": "3+4"}) != prompt_key({"prompt": "3×4"})
+
+
+def test_export_verified_shards(tmp_path):
+    import hashlib
+    import json
+
+    from foundry.curriculum import Curriculum, generate
+    from foundry.training import convert, export
+
+    rows = [
+        {
+            "sample_id": str(i),
+            "dataset_version_id": "v",
+            "source_refs": [{"engine": "verified.text@1"}],
+            "license_policy": {"allowed_training_use": True},
+            "payload": payload,
+        }
+        for i, payload in enumerate(generate(Curriculum(), 20, 8))
+    ]
+    for row in rows:
+        item = convert(row, "dpo")
+        assert item["chosen"] != item["rejected"]
+        assert convert(row, "sft")["messages"][1]["content"] == convert(row, "reward")["ground_truth"]
+    path = tmp_path / "source"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    with pytest.raises(ValueError):
+        export(path, tmp_path / "bad", "sft", "bad")
+    assert not (tmp_path / "bad").exists()
+    report = export(path, tmp_path / "data", "dpo", hashlib.sha256(path.read_bytes()).hexdigest(), 7)
+    assert [s["count"] for s in report["shards"]] == [7, 7, 6]
+    rows[0]["payload"]["response"] = "wrong"
+    with pytest.raises(ValueError):
+        convert(rows[0], "sft")
