@@ -10,6 +10,8 @@ def main():
     from llama_cpp import Llama
 
     request = json.loads(Path(sys.argv[1]).read_text())
+    # Keep generation within the caller's output allowance. The full public
+    # schema remains the final authority even when generation is constrained.
     schema = {
         "type": "object",
         "properties": {
@@ -18,6 +20,11 @@ def main():
         },
         "required": ["prompt", "response"],
         "additionalProperties": False,
+    }
+    max_chars = min(512, max(8, request["max_output_tokens"] // 2))
+    generation_schema = {
+        **schema,
+        "properties": {name: {**spec, "maxLength": max_chars} for name, spec in schema["properties"].items()},
     }
     llm = Llama(
         model_path=request["model_path"],
@@ -42,13 +49,16 @@ def main():
                     "content": "Write one short synthetic instruction example. Return JSON with prompt and response strings. Avoid personal information. "
                     + request["instructions"],
                 },
-                {"role": "user", "content": f"Produce example {index + 1}; keep both strings short."},
+                {"role": "user", "content": f"Example {index + 1}. Write one short question and one brief answer."},
             ],
-            response_format={"type": "json_object", "schema": schema},
+            response_format={"type": "json_object", "schema": generation_schema},
             max_tokens=request["max_output_tokens"],
             temperature=0.2,
         )
-        value = json.loads(result["choices"][0]["message"]["content"])
+        try:
+            value = json.loads(result["choices"][0]["message"]["content"])
+        except (ValueError, TypeError):
+            raise SystemExit(42) from None
         Draft202012Validator(schema).validate(value)
         samples.append(value)
         for key in usage:

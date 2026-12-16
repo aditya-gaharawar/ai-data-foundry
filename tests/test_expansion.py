@@ -367,7 +367,7 @@ def build(client, source=None, config=None, *, count=3, seed=None, modality="tex
         expected=202,
     )
     terminal = wait(client, run["id"], timeout=240)
-    assert terminal["status"] == "SUCCEEDED", terminal
+    assert terminal["status"] == "SUCCEEDED", terminal.get("error") or terminal
     return data, terminal["version"], recipe, terminal
 
 

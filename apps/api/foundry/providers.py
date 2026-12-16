@@ -171,11 +171,13 @@ def infer_local(config: dict, heartbeat, cancelled):
                             422, "PROVIDER_TIMEOUT", "Local model inference exceeded its five-minute limit."
                         )
                     time.sleep(0.25)
+                if process.returncode == 42:
+                    raise Problem(422, "PROVIDER_OUTPUT_INVALID", "The model did not return complete JSON.")
                 if process.returncode != 0 or not output_path.exists():
                     raise Problem(
                         422,
                         "PROVIDER_OUTPUT_INVALID",
-                        "The model did not produce complete schema-valid output. No version was published.",
+                        f"Local inference exited with code {process.returncode}. No version was published.",
                     )
                 result = json.loads(output_path.read_text())
                 result["model"] = {key: value for key, value in model.items() if key != "path"}
