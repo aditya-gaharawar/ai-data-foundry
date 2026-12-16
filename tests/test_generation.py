@@ -112,3 +112,15 @@ def test_drop_conserves_energy_until_impact():
     z, v, hits = drop_state(sqrt(1.5 / 9.81), 0.5)
     assert hits == 1 and z == pytest.approx(0.5) and v == pytest.approx(0.6 * sqrt(1.5 * 9.81))
     assert drop_state(10, 0.5)[:2] == (0.5, 0.0)
+
+
+def test_inventory_replay_detects_changed_observations():
+    from foundry.curriculum import Curriculum, generate, metrics
+    from foundry.trajectories import replay
+
+    rows = generate(Curriculum(topics={"inventory": 1}), 1, 19)
+    task = Task("inventory", *rows[0]["operands"])
+    trace = rows[0]["trajectory"]
+    assert replay(task, trace) and trace["final_units"] == int(rows[0]["response"])
+    trace["steps"][0]["observation"]["units"] += 1
+    assert not replay(task, trace) and metrics(rows)["verified"] == 0

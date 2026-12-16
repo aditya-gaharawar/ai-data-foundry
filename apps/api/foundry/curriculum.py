@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .trajectories import execute, replay
 from .verification import Language, Task, Topic, assess
 
 Weight = Annotated[int, Field(strict=True, ge=1, le=10000)]
@@ -118,6 +119,8 @@ def generate(plan: Curriculum, count: int, seed: int):
                 "verification": evidence,
             }
         )
+        if task.topic == "inventory":
+            samples[-1]["trajectory"] = execute(task)
     return samples
 
 
@@ -128,7 +131,11 @@ def metrics(samples):
     for row in samples:
         topic, language, _ = row["tags"]
         task = Task(topic, *row["operands"])
-        if render(task, language) == row["prompt"] and task.accepts(row["response"]):
+        if (
+            render(task, language) == row["prompt"]
+            and task.accepts(row["response"])
+            and (topic != "inventory" or replay(task, row.get("trajectory")))
+        ):
             result["verified"] += 1
         result["repairs"] += row["verification"]["repairs"]
     return result

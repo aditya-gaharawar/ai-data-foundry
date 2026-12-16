@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .curriculum import render
+from .trajectories import replay
 from .verification import Task
 
 
@@ -31,6 +32,10 @@ def convert(row, kind):
     data = row["payload"]
     prompt, answer = data["prompt"], data["response"]
     base = {"sample_id": row["sample_id"], "version_id": row["dataset_version_id"]}
+    if kind == "trajectory":
+        if task.topic != "inventory" or not replay(task, data.get("trajectory")):
+            raise ValueError("Use an inventory-only recipe with replayable trajectories")
+        return {**base, "instruction": prompt, "answer": answer, **data["trajectory"]}
     if kind == "sft":
         return {
             **base,
@@ -117,7 +122,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--sha256", required=True)
-    parser.add_argument("--kind", choices=["sft", "dpo", "reward"], required=True)
+    parser.add_argument("--kind", choices=["sft", "dpo", "reward", "trajectory"], required=True)
     parser.add_argument("--shard-size", type=int, default=1000)
     print(json.dumps(export(**vars(parser.parse_args()))))
 
