@@ -275,6 +275,7 @@ export function Generation() {
               <label className="field">
                 Training dataset
                 <select
+                  aria-label="Training dataset"
                   required
                   value={dataset}
                   onChange={(e) => setDataset(e.target.value)}
@@ -290,6 +291,7 @@ export function Generation() {
               <label className="field">
                 Curriculum
                 <select
+                  aria-label="Curriculum"
                   value={selected}
                   onChange={(e) => {
                     setSelected(e.target.value);
@@ -311,6 +313,7 @@ export function Generation() {
                 <label className="field">
                   Sample count
                   <input
+                    aria-label="Sample count"
                     type="number"
                     min={1}
                     max={proposal?.suggested_sample_count ?? 10000}
@@ -322,6 +325,7 @@ export function Generation() {
                 <label className="field">
                   Seed
                   <input
+                    aria-label="Seed"
                     type="number"
                     min={0}
                     max={2147483647}

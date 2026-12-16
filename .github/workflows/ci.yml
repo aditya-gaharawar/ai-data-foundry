@@ -68,7 +68,7 @@ jobs:
         id: native-cache
         with:
           path: ~/.cache/uv
-          key: foundry-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
+          key: foundry-portable-v1-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
       - run: make bootstrap
       - name: Install pinned local test engines
         run: |
@@ -81,7 +81,7 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         with:
           path: ~/.cache/uv
-          key: foundry-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
+          key: foundry-portable-v1-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
       - run: pnpm exec playwright install-deps chromium
       - name: Start real services
         id: services
