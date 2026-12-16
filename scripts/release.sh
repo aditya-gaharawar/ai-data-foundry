@@ -6,6 +6,12 @@ case "${APP_ENV:-}" in
   *) echo "Set APP_ENV to staging or production" >&2; exit 1 ;;
 esac
 [[ "${FOUNDRY_ENV_FILE:-}" == /* && -r "$FOUNDRY_ENV_FILE" ]] || exit 1
+if [[ "${1:-}" != build ]]; then
+  [[ "$(grep -E '^APP_ENV=' "$FOUNDRY_ENV_FILE")" == "APP_ENV=$APP_ENV" ]] || {
+    echo "Private file APP_ENV must match the selected environment" >&2
+    exit 1
+  }
+fi
 export RELEASE_SHA
 RELEASE_SHA="$(git rev-parse HEAD)"
 compose=(docker compose --env-file /dev/null -f infra/compose.hosted.yml)

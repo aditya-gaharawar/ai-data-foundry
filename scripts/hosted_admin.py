@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from contextlib import closing
 from datetime import timedelta
 from getpass import getpass
 
@@ -60,7 +61,7 @@ def main():
         checks = asyncio.run(dependencies())
         if not all(checks.values()):
             raise SystemExit(f"Dependency checks failed: {checks}")
-        with client() as storage:
+        with closing(client()) as storage:
             versioning = storage.get_bucket_versioning(Bucket=config.s3_bucket)
             if versioning.get("Status") != "Enabled":
                 raise SystemExit("Bucket versioning is required.")
