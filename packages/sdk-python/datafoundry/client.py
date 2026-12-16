@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import json
+import os
+import tempfile
 import time
 import uuid
 from collections.abc import Iterator
@@ -20,6 +22,19 @@ from .domains import (
     Simulations,
 )
 from .models import AnnotationTaskOut, CurationOut, DatasetOut, QualityProfileOut, RecipeOut, RunOut
+
+
+def response_error(response: httpx.Response) -> dict:
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        return body
+    return {
+        "detail": f"Unexpected HTTP {response.status_code} response.",
+        "request_id": response.headers.get("x-request-id"),
+    }
 
 
 class FoundryError(Exception):
@@ -72,12 +87,18 @@ class DataFoundry:
         }
         # Only safe reads are retried. Mutations retain caller-controlled idempotency.
         for attempt in range(3 if method == "GET" else 1):
-            response = self.http.request(method, path, json=body, headers=headers)
+            try:
+                response = self.http.request(method, path, json=body, headers=headers)
+            except (httpx.TimeoutException, httpx.NetworkError):
+                if method != "GET" or attempt == 2:
+                    raise
+                time.sleep(0.2 * 2**attempt)
+                continue
             if response.status_code < 500 or attempt == 2 or method != "GET":
                 break
             time.sleep(0.2 * 2**attempt)
         if response.is_error:
-            raise FoundryError(response.status_code, response.json())
+            raise FoundryError(response.status_code, response_error(response))
         return response.json() if response.content else None
 
     def __enter__(self):
@@ -152,16 +173,20 @@ class Datasets:
         output = Path(path)
         hasher = hashlib.sha256()
         with self.client.http.stream("GET", ready["download_url"]) as result:
-            if result.is_error:
+            if not result.is_success:
                 result.read()
-                raise FoundryError(result.status_code, result.json())
-            with output.open("wb") as file:
-                for chunk in result.iter_bytes():
-                    hasher.update(chunk)
-                    file.write(chunk)
-            if hasher.hexdigest() != result.headers["X-Content-SHA256"]:
-                output.unlink(missing_ok=True)
-                raise ValueError("Export checksum verification failed.")
+                raise FoundryError(result.status_code, response_error(result))
+            with tempfile.TemporaryDirectory(dir=output.parent) as staging:
+                temporary = Path(staging) / "download"
+                with temporary.open("wb") as file:
+                    for chunk in result.iter_bytes():
+                        hasher.update(chunk)
+                        file.write(chunk)
+                    file.flush()
+                    os.fsync(file.fileno())
+                if hasher.hexdigest() != result.headers.get("X-Content-SHA256"):
+                    raise ValueError("Export checksum verification failed.")
+                os.replace(temporary, output)
         return output
 
 

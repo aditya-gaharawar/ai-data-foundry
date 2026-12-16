@@ -226,8 +226,8 @@ def schedule_output(record):
 
 
 def register(app):
-    from .request_data import DB, Auth, audit, commit, get, page, replay
     from .policies import enforce_resource
+    from .request_data import DB, Auth, audit, commit, get, page, replay
 
     def locked(db, p, identifier):
         row = db.scalar(

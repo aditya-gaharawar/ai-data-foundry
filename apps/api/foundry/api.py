@@ -485,12 +485,41 @@ def edit_dataset(dataset_id: str, body: s.DatasetPatch, request: Request, p: Aut
     return public(record)
 
 
+def upload_response(record: Upload) -> dict:
+    if record.status != "UPLOADING":
+        return public(record)
+    result = public(record)
+    part_size = 5 * 1024 * 1024
+    result.update(
+        part_size=part_size,
+        expires_in=600,
+        upload_urls=[
+            s3client(public=True).generate_presigned_url(
+                "upload_part",
+                Params={
+                    "Bucket": settings().s3_bucket,
+                    "Key": record.object_key,
+                    "UploadId": record.multipart_id,
+                    "PartNumber": part + 1,
+                },
+                ExpiresIn=600,
+            )
+            for part in range(math.ceil(record.expected_bytes / part_size))
+        ],
+    )
+    return result
+
+
 @app.post("/v1/uploads", tags=["Uploads"], response_model=UploadOut, status_code=201)
 def start_upload(body: s.UploadCreate, request: Request, p: Auth, db: DB):
     p.require("datasets:write")
     if cached := replay(db, p, request, body.model_dump()):
-        return cached
+        upload_id = json.loads(cached.body)["id"]
+        record = get(db, Upload, upload_id, p.organization_id)
+        return JSONResponse(status_code=201, content=upload_response(record))
     target = get(db, Dataset, body.dataset_id, p.organization_id)
+    if body.bytes > settings().max_upload_bytes:
+        raise Problem(422, "UPLOAD_TOO_LARGE", "Upload exceeds the configured size limit.")
     if target.archived:
         raise Problem(409, "DATASET_ARCHIVED", "Restore the dataset before uploading.")
     image_type = body.content_type in {"image/png", "image/jpeg"}
@@ -527,27 +556,9 @@ def start_upload(body: s.UploadCreate, request: Request, p: Auth, db: DB):
     )
     db.add(record)
     db.flush()
-    result = public(record)
-    part_size = 5 * 1024 * 1024
-    result.update(
-        part_size=part_size,
-        expires_in=600,
-        upload_urls=[
-            s3client(public=True).generate_presigned_url(
-                "upload_part",
-                Params={
-                    "Bucket": settings().s3_bucket,
-                    "Key": key,
-                    "UploadId": record.multipart_id,
-                    "PartNumber": part + 1,
-                },
-                ExpiresIn=600,
-            )
-            for part in range(math.ceil(body.bytes / part_size))
-        ],
-    )
+    result = upload_response(record)
     audit(db, p, request, "upload.started", record.id)
-    return commit(db, request, result)
+    return commit(db, request, result, stored={"id": record.id})
 
 
 @app.get("/v1/uploads", tags=["Uploads"], response_model=Page[UploadOut])
