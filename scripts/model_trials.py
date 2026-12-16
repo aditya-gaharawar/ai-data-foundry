@@ -1,0 +1,217 @@
+"""Prepare paired SFT trials and aggregate offline Batch or operator-hosted results."""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import httpx
+from benchmark_answers import cases
+from foundry.curriculum import Curriculum, generate
+from foundry.training import partition
+from foundry.verification import Task
+
+SYSTEM = "Solve the problem. Reply with just the integer using digits 0-9, without units or explanation."
+
+
+def messages(prompt):
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
+
+
+def key(model, prompt):
+    return hashlib.sha256(json.dumps([model, SYSTEM, prompt], ensure_ascii=False).encode()).hexdigest()
+
+
+def questions(model):
+    for lang, task, prompt in cases():
+        yield key(model, prompt), lang, task, prompt
+
+
+def requests(model):
+    return [
+        {
+            "custom_id": uid,
+            "method": "POST",
+            "url": "/v1/chat/completions",
+            "body": {
+                "model": model,
+                "messages": messages(prompt),
+                "max_completion_tokens": 16,
+                "temperature": 0,
+            },
+        }
+        for uid, _, _, prompt in questions(model)
+    ]
+
+
+def training(count, seed):
+    held = {task.identity() for _, task, _ in cases()}
+    rows = generate(Curriculum(languages={"en": 1, "hi": 1, "hinglish": 1}, wording="varied"), count, seed)
+    for row in rows:
+        task = Task(row["tags"][0], *row["operands"])
+        if task.identity() in held or partition(row) != "train":
+            continue
+        if not task.accepts(row["response"]):
+            raise ValueError("Unverified training label")
+        yield {"messages": [*messages(row["prompt"]), {"role": "assistant", "content": row["response"]}]}
+
+
+def write(path, records):
+    with path.open("x", encoding="utf8") as stream:
+        for row in records:
+            print(json.dumps(row, ensure_ascii=False, allow_nan=False), file=stream)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def prepare(dest, model, count, seed, workers):
+    if not 100 <= count <= 10000 or not 1 <= workers <= 54 or dest.exists():
+        raise ValueError("Use a new directory, 100–10000 candidates and 1–54 workers")
+    with TemporaryDirectory(dir=dest.parent) as tmp:
+        folder = Path(tmp)
+        rows = list(training(count, seed))
+        jobs = requests(model)
+        files = {"training.jsonl": write(folder / "training.jsonl", rows)}
+        for rank in range(workers):
+            name = f"requests-{rank:03}.jsonl"
+            files[name] = write(folder / name, jobs[rank::workers])
+        manifest = {
+            "model": model,
+            "training_rows": len(rows),
+            "candidates": count,
+            "seed": seed,
+            "workers": workers,
+            "questions": len(jobs),
+            "sha256": files,
+        }
+        (folder / "manifest.json").write_text(json.dumps(manifest, indent=2))
+        folder.rename(dest)
+    return manifest
+
+
+async def dispatch(jobs, concurrency, send):
+    # Keep a bounded window full as each completion arrives, without wave barriers.
+    queue = iter(jobs)
+    results = []
+
+    async def worker():
+        for job in queue:
+            results.append(await send(job))
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(concurrency, len(jobs))):
+            group.create_task(worker())
+    return results
+
+
+async def run(model, rank, workers, port, concurrency, destination):
+    if (
+        not 1 <= workers <= 54
+        or not 0 <= rank < workers
+        or not 1 <= concurrency <= 32
+        or not 1024 <= port <= 65535
+    ):
+        raise ValueError("Invalid worker topology, port or concurrency")
+    if destination.exists():
+        raise ValueError("Use a fresh output path")
+    # Never load request URLs or messages from untrusted batch files.
+    jobs = requests(model)[rank::workers]
+    headers = {}
+    if token := os.getenv("FOUNDRY_INFERENCE_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    async with httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}",
+        trust_env=False,
+        follow_redirects=False,
+        headers=headers,
+        timeout=90,
+    ) as client:
+
+        async def send(job):
+            async with asyncio.timeout(120), client.stream("POST", job["url"], json=job["body"]) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(raw) + len(chunk) > 65536:
+                        raise ValueError("Oversized inference response")
+                    raw.extend(chunk)
+            return {"custom_id": job["custom_id"], "response": {"status_code": 200, "body": json.loads(raw)}}
+
+        results = await dispatch(jobs, concurrency, send)
+        write(destination, results)
+        return {"completed": len(results), "rank": rank}
+
+
+def score(model, paths):
+    expected = {uid: (lang, task) for uid, lang, task, _ in questions(model)}
+    seen = set()
+    counters = {}
+    usage = Counter()
+    for path in paths:
+        if path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("Result file too large")
+        with path.open() as stream:
+            for line in stream:
+                row = json.loads(line)
+                uid = row["custom_id"]
+                if uid not in expected or uid in seen:
+                    raise ValueError("Unknown or duplicate question")
+                seen.add(uid)
+                lang, task = expected[uid]
+                response = row.get("response") or {}
+                body = response.get("body") or {}
+                if row.get("error") or response.get("status_code") != 200:
+                    raise ValueError("Provider failure; retry the missing requests before scoring")
+                if body.get("model") != model:
+                    raise ValueError("Use the exact model revision for preparation and scoring")
+                for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                    value = body["usage"][field]
+                    if type(value) is not int or value < 0:
+                        raise ValueError("Invalid usage")
+                    usage[field] += value
+                choice = body["choices"][0]
+                value = (choice["message"]["content"] or "").strip()
+                valid = value.isascii() and value.isdigit() and len(value) <= 12 and str(int(value)) == value
+                for group in ("overall", lang, task.topic):
+                    counts = counters.setdefault(group, Counter(total=0, correct=0, invalid=0))
+                    counts["total"] += 1
+                    counts["correct"] += int(task.accepts(value))
+                    counts["invalid"] += int(not valid)
+    if seen != set(expected):
+        raise ValueError("Incomplete trial")
+    return {"model": model, "scores": counters, "usage": usage}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    plan = modes.add_parser("prepare")
+    plan.add_argument("dest", type=Path)
+    plan.add_argument("--count", type=int, default=1000)
+    plan.add_argument("--seed", type=int, default=42)
+    worker = modes.add_parser("worker")
+    worker.add_argument("destination", type=Path)
+    worker.add_argument("--rank", type=int, required=True)
+    worker.add_argument("--port", type=int, default=8000)
+    worker.add_argument("--concurrency", type=int, default=4)
+    report = modes.add_parser("score")
+    report.add_argument("paths", nargs="+", type=Path)
+    for mode in (plan, worker, report):
+        mode.add_argument("--model", required=True)
+    for mode in (plan, worker):
+        mode.add_argument("--workers", type=int, default=1)
+    args = vars(parser.parse_args())
+    mode = args.pop("mode")
+    if mode == "worker":
+        print(json.dumps(asyncio.run(run(**args))))
+    elif mode == "prepare":
+        print(json.dumps(prepare(**args)))
+    else:
+        print(json.dumps(score(**args)))
+
+
+if __name__ == "__main__":
+    main()

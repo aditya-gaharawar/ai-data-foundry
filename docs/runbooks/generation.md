@@ -74,3 +74,44 @@ The second pass repeats the same questions with a grammar restricted to canonica
 Add `--split train`, `--split validation` or `--split test` to any training conversion command. Use a fresh directory for each. The default exports all rows. The same normalized problem identity always maps to the same partition across languages, templates, versions, order and formats. SHA-256 modulo 100 assigns buckets 0–79 to training, 80–89 to validation and 90–99 to testing. Counts are approximate. Empty splits fail explicitly. Every source row is still checked before publication, including rows outside the requested split. Unknown paraphrases and equivalent problems across different task families require separate review.
 
 Run `uv run --with pyarrow==26.0.1 python scripts/check_parquet.py` to exercise all four formats across one-record shards.
+
+## Offline simulation episodes
+
+Run from the repository root after bootstrap. Each command requires a new output path.
+
+```sh
+uv run python -m foundry.environments reach arm.jsonl --count 12
+uv run python -m foundry.environments vortex fluid.jsonl --count 4
+node scripts/browser_episodes.mjs queue.jsonl 8
+```
+
+The arm uses two unit links, inverse kinematics and bounded feedback control with independent damped joints. The fluid solver uses a 24 by 24 periodic D2Q9 lattice and records four velocity fields with mass and energy. Neither engine models hardware contact or general industrial flows. Chromium runs an isolated delivery queue with network requests blocked. The action trace includes accessibility snapshots and checks the final state of both records. It covers a single workflow.
+
+For CPU generation across hosts, use the same engine, count, seed and worker count everywhere. Set a different zero-based rank and output path per host. Rank r produces indices r, r + workers and so on. Sort the combined output by seed to reproduce serial order. Each shard allows at most 100 episodes. Use a private filesystem supporting hard links. Retry failed ranks with a fresh path.
+
+```sh
+uv run python -m foundry.environments vortex a.jsonl --count 20 --workers 2 --rank 0
+uv run python -m foundry.environments vortex b.jsonl --count 20 --workers 2 --rank 1
+```
+
+## Paired model trials
+
+The trial tool is separate from the tenant API. It uses only synthetic questions. It never uploads data, starts paid training or provisions a server. Keep commercial dispatch disabled without spending and data-use approval.
+
+```sh
+uv run python scripts/model_trials.py prepare baseline --model "$BASE_REVISION" --workers 2
+uv run python scripts/model_trials.py prepare candidate --model "$TUNED_REVISION" --workers 2
+cmp baseline/training.jsonl candidate/training.jsonl
+```
+
+Choose exact returned model IDs rather than floating aliases. Preparation writes message-format SFT examples, OpenAI Batch chat-completion request files and a manifest of checksums. Use only training.jsonl for authorized fine-tuning. The default draws 1,000 candidates before filtering. The same 54 evaluation prompts are held out by problem identity. This small, previously inspected suite is diagnostic. For independent release evidence use a separately governed benchmark, record checkpoint hashes and training budgets, and repeat across seeds.
+
+For a compatible operator-managed GPU server on each worker host, use a dedicated loopback listener serving /v1/chat/completions. The optional FOUNDRY_INFERENCE_TOKEN goes only to that listener. Set the matching port and exact served model name. The worker sends only the built-in synthetic evaluation prompts. It refills available slots immediately. The serving engine must handle token-level continuous batching. Verify server capacity and cost separately.
+
+```sh
+uv run python scripts/model_trials.py worker base-0.jsonl --model "$BASE_REVISION" --workers 2 --rank 0 --port 8000 --concurrency 4
+uv run python scripts/model_trials.py worker base-1.jsonl --model "$BASE_REVISION" --workers 2 --rank 1 --port 8000 --concurrency 4
+uv run python scripts/model_trials.py score --model "$BASE_REVISION" base-0.jsonl base-1.jsonl
+```
+
+Repeat with the candidate revision and fresh result paths. Alternatively supply completed commercial Batch output files for the prepared shards to the same score command. Use models supporting temperature zero, max_completion_tokens and chat completions. Results must include usage and exact model revision. Provider errors, unexpected IDs, missing responses and duplicates prevent scoring. Keep outputs private. Numeric scores are exact integer matches broken down by language and skill. An answer benchmark does not establish reliability as a critic.
