@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
@@ -28,6 +30,14 @@ jobs:
         if: success() || failure()
       - run: pnpm build
         if: success() || failure()
+      - name: Compare curation on the original and current implementations
+        run: |
+          baseline=$(mktemp -d)
+          git archive e59b234076808d474963358ad5821cfdee721bfe apps/api | tar -x -C "$baseline"
+          PYTHONPATH="$baseline/apps/api" uv run python scripts/benchmark_curation.py | tee /tmp/before
+          PYTHONPATH="$PWD/apps/api" uv run python scripts/benchmark_curation.py | tee /tmp/after
+          test "$(wc -l < /tmp/after)" -eq 8
+          diff <(cut -d= -f4 /tmp/before) <(cut -d= -f4 /tmp/after)
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -58,6 +68,7 @@ jobs:
           uv run python scripts/wait_ready.py
       - run: make lint
       - run: make test
+      - run: make test-load
       - run: make test-integration
       - run: make test-security
       - run: make test-e2e

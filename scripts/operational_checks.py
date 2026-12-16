@@ -94,13 +94,21 @@ def save_proof(kind, report, *, publish=True):
 def bounded_load(requests=60, concurrency=4):
     if not 10 <= requests <= 120 or not 1 <= concurrency <= 8:
         raise ValueError("Local proof is limited to 10–120 requests and 1–8 concurrent readers.")
+    paths = [
+        "/v1/datasets?limit=10",
+        "/v1/overview",
+        "/v1/runs?limit=10",
+        "/v1/recipes?limit=25",
+        "/v1/projects",
+        "/v1/usage",
+    ]
     durations, statuses = [], []
     with auth_client() as http:
         started = time.monotonic()
 
         def read(index):
             begin = time.monotonic()
-            response = http.get(["/v1/datasets?limit=10", "/v1/overview", "/v1/runs?limit=10"][index % 3])
+            response = http.get(paths[index % len(paths)])
             return (time.monotonic() - begin) * 1000, response.status_code
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -113,6 +121,7 @@ def bounded_load(requests=60, concurrency=4):
     return {
         "status": "PASS" if errors == 0 and ordered[int(len(ordered) * 0.95) - 1] < 5000 else "FAIL",
         "requests": requests,
+        "paths": paths,
         "concurrency": concurrency,
         "errors": errors,
         "p50_ms": round(statistics.median(ordered), 2),
