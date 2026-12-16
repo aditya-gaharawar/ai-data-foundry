@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+from contextlib import closing
 from pathlib import Path
 
 from .identity import prompt_key
@@ -61,8 +62,8 @@ def inspect(source, sha256, threshold, ref):
     model = local_model(ref)
     if not model:
         raise ValueError("Verified local GGUF required")
-    with Llama(
-        model_path=model["path"], embedding=True, n_ctx=2048, n_batch=2048, n_threads=2, verbose=False
+    with closing(
+        Llama(model_path=model["path"], embedding=True, n_ctx=2048, n_batch=2048, n_threads=2, verbose=False)
     ) as engine:
         if engine.cache is not None:
             raise ValueError("Unsafe model cache")
