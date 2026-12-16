@@ -334,3 +334,7 @@ GitHub Actions 49764941053 and 49764948197 passed the security, training export,
 Local checks exited 0 for Ruff on the new files and PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_environments.py tests/test_training.py tests/test_generation.py tests/test_trials.py (24 passed). The initial 16 by 16 grid missed the decay tolerance. A 24 by 24 grid passed at the same tolerance. Three processes reproduced the serial arm run. Eight offline browser episodes passed using a temporary Chromium binary after the system executable was missing. No extra browser package was added to the project. The trial planner emitted 816 training rows and 54 requests across four files at seed 42. Parser tests use protocol fixtures and provide no model-quality evidence.
 
 No commercial inference, training, GPU throughput, real hardware, general desktop tasks or deployment verified. See the head workflow for service checks and browser evidence.
+
+### External test preparation
+
+Prepared the pinned GSM8K test split on four ranks (330, 330, 330 and 329 questions). cmp on the default and external training files exited 0 with 816 examples in each. Ruff and the focused pytest selection above exited 0 with 26 tests. Added read-only completed Batch retrieval. No credentials were used and no provider response, fine-tuning result or hardware throughput is claimed. No change to existing admission or billing.

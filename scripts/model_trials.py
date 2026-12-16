@@ -5,7 +5,9 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,12 +28,35 @@ def key(model, prompt):
     return hashlib.sha256(json.dumps([model, SYSTEM, prompt], ensure_ascii=False).encode()).hexdigest()
 
 
-def questions(model):
+GSM_SHA256 = "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14"
+
+
+@dataclass(frozen=True)
+class Reference:
+    answer: str
+    topic = "gsm8k"
+
+    def accepts(self, value):
+        return value == self.answer
+
+
+def questions(model, gsm8k=None):
+    if gsm8k is not None:
+        with gsm8k.open("rb") as stream:
+            content = stream.read(749739)
+        if hashlib.sha256(content).hexdigest() != GSM_SHA256:
+            raise ValueError("Unexpected GSM8K test file")
+        for line in content.splitlines():
+            item = json.loads(line)
+            prompt = item["question"]
+            answer = str(int(item["answer"].rsplit("#### ", 1)[1].replace(",", "")))
+            yield key(model, prompt), "en", Reference(answer), prompt
+        return
     for lang, task, prompt in cases():
         yield key(model, prompt), lang, task, prompt
 
 
-def requests(model):
+def requests(model, gsm8k=None):
     return [
         {
             "custom_id": uid,
@@ -44,7 +69,7 @@ def requests(model):
                 "temperature": 0,
             },
         }
-        for uid, _, _, prompt in questions(model)
+        for uid, _, _, prompt in questions(model, gsm8k)
     ]
 
 
@@ -67,19 +92,20 @@ def write(path, records):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def prepare(dest, model, count, seed, workers):
+def prepare(dest, model, count, seed, workers, gsm8k=None):
     if not 100 <= count <= 10000 or not 1 <= workers <= 54 or dest.exists():
         raise ValueError("Use a new directory, 100–10000 candidates and 1–54 workers")
     with TemporaryDirectory(dir=dest.parent) as tmp:
         folder = Path(tmp)
         rows = list(training(count, seed))
-        jobs = requests(model)
+        jobs = requests(model, gsm8k)
         files = {"training.jsonl": write(folder / "training.jsonl", rows)}
         for rank in range(workers):
             name = f"requests-{rank:03}.jsonl"
             files[name] = write(folder / name, jobs[rank::workers])
         manifest = {
             "model": model,
+            "suite": GSM_SHA256 if gsm8k else "foundry-54",
             "training_rows": len(rows),
             "candidates": count,
             "seed": seed,
@@ -107,7 +133,7 @@ async def dispatch(jobs, concurrency, send):
     return results
 
 
-async def run(model, rank, workers, port, concurrency, destination):
+async def run(model, rank, workers, port, concurrency, destination, gsm8k=None):
     if (
         not 1 <= workers <= 54
         or not 0 <= rank < workers
@@ -118,7 +144,7 @@ async def run(model, rank, workers, port, concurrency, destination):
     if destination.exists():
         raise ValueError("Use a fresh output path")
     # Never load request URLs or messages from untrusted batch files.
-    jobs = requests(model)[rank::workers]
+    jobs = requests(model, gsm8k)[rank::workers]
     headers = {}
     if token := os.getenv("FOUNDRY_INFERENCE_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
@@ -145,8 +171,8 @@ async def run(model, rank, workers, port, concurrency, destination):
         return {"completed": len(results), "rank": rank}
 
 
-def score(model, paths):
-    expected = {uid: (lang, task) for uid, lang, task, _ in questions(model)}
+def score(model, paths, gsm8k=None):
+    expected = {uid: (lang, task) for uid, lang, task, _ in questions(model, gsm8k)}
     seen = set()
     counters = {}
     usage = Counter()
@@ -174,7 +200,11 @@ def score(model, paths):
                     usage[field] += value
                 choice = body["choices"][0]
                 value = (choice["message"]["content"] or "").strip()
-                valid = value.isascii() and value.isdigit() and len(value) <= 12 and str(int(value)) == value
+                valid = (
+                    bool(re.fullmatch(r"0|-?[1-9][0-9]{0,11}", value))
+                    if gsm8k
+                    else bool(re.fullmatch(r"0|[1-9][0-9]{0,11}", value))
+                )
                 for group in ("overall", lang, task.topic):
                     counts = counters.setdefault(group, Counter(total=0, correct=0, invalid=0))
                     counts["total"] += 1
@@ -182,7 +212,61 @@ def score(model, paths):
                     counts["invalid"] += int(not valid)
     if seen != set(expected):
         raise ValueError("Incomplete trial")
-    return {"model": model, "scores": counters, "usage": usage}
+    return {
+        "model": model,
+        "suite": GSM_SHA256 if gsm8k else "foundry-54",
+        "scores": counters,
+        "usage": usage,
+    }
+
+
+def fetch_completed(model, batches, gsm8k=None):
+    """Score existing OpenAI Batch outputs. No submission or upload support."""
+    if not 1 <= len(batches) <= 54 or any(
+        not re.fullmatch(r"batch_[A-Za-z0-9_-]{1,100}", b) for b in batches
+    ):
+        raise ValueError("Invalid batch IDs")
+    token = os.environ.get("OPENAI_API_KEY")
+    if not token:
+        raise ValueError("Set OPENAI_API_KEY for read-only result retrieval")
+    with (
+        TemporaryDirectory() as tmp,
+        httpx.Client(
+            base_url="https://api.openai.com/v1/",
+            headers={"Authorization": f"Bearer {token}"},
+            trust_env=False,
+            follow_redirects=False,
+            timeout=60,
+        ) as client,
+    ):
+        paths = []
+        for batch in batches:
+            response = client.get(f"batches/{batch}")
+            response.raise_for_status()
+            file_id = completed_file(response.json(), batch)
+            path = Path(tmp) / batch
+            with client.stream("GET", f"files/{file_id}/content") as result, path.open("xb") as output:
+                result.raise_for_status()
+                for chunk in result.iter_bytes():
+                    if output.tell() + len(chunk) > 8 * 1024 * 1024:
+                        raise ValueError("Oversized result")
+                    output.write(chunk)
+            paths.append(path)
+        return score(model, paths, gsm8k)
+
+
+def completed_file(job, batch):
+    file_id = job.get("output_file_id")
+    if (
+        job.get("id") != batch
+        or job.get("endpoint") != "/v1/chat/completions"
+        or job.get("status") != "completed"
+        or job.get("request_counts", {}).get("failed") != 0
+        or not isinstance(file_id, str)
+        or not re.fullmatch(r"file-[A-Za-z0-9_-]{1,100}", file_id)
+    ):
+        raise ValueError("Expected a complete successful chat batch")
+    return file_id
 
 
 def main():
@@ -199,7 +283,10 @@ def main():
     worker.add_argument("--concurrency", type=int, default=4)
     report = modes.add_parser("score")
     report.add_argument("paths", nargs="+", type=Path)
-    for mode in (plan, worker, report):
+    fetch = modes.add_parser("fetch")
+    fetch.add_argument("batches", nargs="+")
+    for mode in (plan, worker, report, fetch):
+        mode.add_argument("--gsm8k", type=Path)
         mode.add_argument("--model", required=True)
     for mode in (plan, worker):
         mode.add_argument("--workers", type=int, default=1)
@@ -207,6 +294,8 @@ def main():
     mode = args.pop("mode")
     if mode == "worker":
         print(json.dumps(asyncio.run(run(**args))))
+    elif mode == "fetch":
+        print(json.dumps(fetch_completed(**args)))
     elif mode == "prepare":
         print(json.dumps(prepare(**args)))
     else:

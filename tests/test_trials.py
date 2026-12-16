@@ -77,3 +77,31 @@ def test_offline_scoring_order_integrity_and_usage(tmp_path, trials):
     trials.write(other, rows)
     with pytest.raises(ValueError, match="revision"):
         trials.score("test-model", [other])
+
+
+def test_reject_changed_evaluation_file(tmp_path, trials):
+    path = tmp_path / "test.jsonl"
+    path.write_text("{}\n")
+    with pytest.raises(ValueError, match="Unexpected GSM8K"):
+        trials.prepare(tmp_path / "trial", "test-model", 100, 17, 2, path)
+    assert not (tmp_path / "trial").exists()
+
+
+def test_completed_batch_gate(trials):
+    job = {
+        "id": "batch_1",
+        "endpoint": "/v1/chat/completions",
+        "status": "completed",
+        "request_counts": {"failed": 0},
+        "output_file_id": "file-123",
+    }
+    assert trials.completed_file(job, "batch_1") == "file-123"
+    for change in (
+        {"status": "expired"},
+        {"id": "batch_2"},
+        {"endpoint": "/other"},
+        {"request_counts": {"failed": 1}},
+        {"output_file_id": "file-../wrong"},
+    ):
+        with pytest.raises(ValueError):
+            trials.completed_file({**job, **change}, "batch_1")

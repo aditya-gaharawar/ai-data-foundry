@@ -115,3 +115,20 @@ uv run python scripts/model_trials.py score --model "$BASE_REVISION" base-0.json
 ```
 
 Repeat with the candidate revision and fresh result paths. Alternatively supply completed commercial Batch output files for the prepared shards to the same score command. Use models supporting temperature zero, max_completion_tokens and chat completions. Results must include usage and exact model revision. Provider errors, unexpected IDs, missing responses and duplicates prevent scoring. Keep outputs private. Numeric scores are exact integer matches broken down by language and skill. An answer benchmark does not establish reliability as a critic.
+
+### Independent test data and completed jobs
+
+For a separate English math test, use the [GSM8K test split and MIT license](https://github.com/openai/grade-school-math/tree/3101c7d5072418e28b9008a6636bde82a006892c). Retain the upstream license when redistributing data. The tool checks the pinned file checksum before processing. No test data ships in the repository.
+
+```sh
+curl -fL https://raw.githubusercontent.com/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl -o gsm8k-test.jsonl
+uv run python scripts/model_trials.py prepare independent --gsm8k gsm8k-test.jsonl --model "$BASE_REVISION" --workers 2
+```
+
+Use the same `--gsm8k gsm8k-test.jsonl` flag on both worker and score commands. All 1,319 items use exact signed integer answers. The request files omit reference answers. This 16-token direct-answer protocol is specific to this repo. Avoid comparing it with published scores under other prompting rules. Prior model exposure to public test questions is unknown.
+
+For previously authorized OpenAI Batch jobs, supply a read-only project key through the environment as `OPENAI_API_KEY`. The optional command below only retrieves [batch metadata](https://developers.openai.com/api/reference/resources/batches/methods/retrieve) and [output content](https://developers.openai.com/api/reference/resources/files/methods/content) from the fixed API origin. It does not create jobs or send training examples. Only use batches created from this tool's matching request files. The client rejects partial failures, unexpected job IDs, redirects and oversized outputs. It removes temporary downloads after scoring.
+
+```sh
+uv run python scripts/model_trials.py fetch --model "$BASE_REVISION" --gsm8k gsm8k-test.jsonl "$BATCH_A" "$BATCH_B"
+```
