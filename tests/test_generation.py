@@ -124,3 +124,17 @@ def test_inventory_replay_detects_changed_observations():
     assert replay(task, trace) and trace["final_units"] == int(rows[0]["response"])
     trace["steps"][0]["observation"]["units"] += 1
     assert not replay(task, trace) and metrics(rows)["verified"] == 0
+
+
+def test_algebra_answers_are_independent_and_reversible():
+    from foundry.curriculum import Curriculum, generate
+    from foundry.identity import prompt_key
+
+    rows = generate(Curriculum(topics={"algebra": 1}), 100, 71)
+    assert sum(row["operands"][0] == int(row["response"]) for row in rows) < 5
+    for row in rows:
+        a, b, c = row["operands"]
+        assert a * int(row["response"]) + b == c
+    assert prompt_key({"prompt": "Solve 4x + 3 = 11 for x."}) != prompt_key(
+        {"prompt": "Solve 4x + 3 = 15 for x."}
+    )

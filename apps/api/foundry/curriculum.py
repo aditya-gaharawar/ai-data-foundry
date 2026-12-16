@@ -71,13 +71,13 @@ TEMPLATES = {
 
 def render(task, language):
     a, b = task.a, task.b
-    return TEMPLATES[task.topic][("en", "hi", "hinglish").index(language)].format(a=a, b=b, c=a * a + b)
+    return TEMPLATES[task.topic][("en", "hi", "hinglish").index(language)].format(a=a, b=b, c=task.constant)
 
 
 def solve(task):
     a, b = task.a, task.b
     if task.topic == "algebra":
-        return (a * a + b - b) // a
+        return (task.constant - b) // a
     if task.topic == "inventory":
         return a - b
     if task.topic == "addition":
@@ -103,7 +103,8 @@ def generate(plan: Curriculum, count: int, seed: int):
             a, b = rng.randint(low, high), rng.randint(low, high)
             if topic == "inventory":
                 a, b = max(a, b), min(a, b)
-            task = Task(topic, a, b)
+            rhs = a * rng.randint(low, high) + b if topic == "algebra" else None
+            task = Task(topic, a, b, rhs)
             if task.identity() not in seen:
                 break
         else:
@@ -115,7 +116,7 @@ def generate(plan: Curriculum, count: int, seed: int):
                 "prompt": render(task, language),
                 "response": response,
                 "tags": [topic, language, level],
-                "operands": [a, b],
+                "operands": [a, b, rhs] if rhs is not None else [a, b],
                 "verification": evidence,
             }
         )
@@ -126,11 +127,13 @@ def generate(plan: Curriculum, count: int, seed: int):
 
 def metrics(samples):
     result = {"verified": 0, "repairs": 0}
+    unique = set()
     for i, key in enumerate(("topics", "languages", "difficulty")):
         result[key] = dict(Counter(row["tags"][i] for row in samples))
     for row in samples:
         topic, language, _ = row["tags"]
         task = Task(topic, *row["operands"])
+        unique.add(task.identity())
         if (
             render(task, language) == row["prompt"]
             and task.accepts(row["response"])
@@ -138,6 +141,8 @@ def metrics(samples):
         ):
             result["verified"] += 1
         result["repairs"] += row["verification"]["repairs"]
+    result["unique_problems"] = len(unique)
+    result["verification_rate"] = result["verified"] / max(1, len(samples))
     return result
 
 

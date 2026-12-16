@@ -14,10 +14,14 @@ from .verification import Task
 def verified(row):
     payload = row["payload"]
     topic, language, level = payload["tags"]
-    a, b = payload["operands"]
+    a, b, *extra = payload["operands"]
+    if extra and (
+        topic != "algebra" or len(extra) != 1 or type(extra[0]) is not int or not 1 <= extra[0] <= 100000000
+    ):
+        raise ValueError("Invalid equation constant")
     if type(a) is not int or type(b) is not int or not (1 <= a <= 9999 and 1 <= b <= 9999):
         raise ValueError("Invalid operands")
-    task = Task(topic, a, b)
+    task = Task(topic, a, b, *extra)
     if row["license_policy"].get("allowed_training_use") is not True:
         raise ValueError("Training permission required")
     if row["source_refs"][0].get("engine") != "verified.text@1":
@@ -46,7 +50,7 @@ def convert(row, kind):
             **base,
             "prompt": prompt,
             "ground_truth": answer,
-            "verifier": {"topic": task.topic, "a": task.a, "b": task.b},
+            "verifier": {"topic": task.topic, "a": task.a, "b": task.b, "rhs": task.rhs},
         }
     if kind == "dpo":
         wrong = str(

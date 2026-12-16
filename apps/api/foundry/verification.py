@@ -12,10 +12,18 @@ class Task:
     topic: Topic
     a: int
     b: int
+    rhs: int | None = None
+
+    @property
+    def constant(self):
+        # Retain support for early two-operand algebra exports.
+        return self.a * self.a + self.b if self.rhs is None else self.rhs
 
     def identity(self):
         if self.topic in {"addition", "multiplication", "geometry", "motion"}:
             return (self.topic, *sorted((self.a, self.b)))
+        if self.topic == "algebra" and self.constant != self.a * self.a + self.b:
+            return self.topic, self.a, self.b, self.constant
         return self.topic, self.a, self.b
 
     def accepts(self, response: str) -> bool:
@@ -36,7 +44,7 @@ class Task:
             case "multiplication" | "geometry" | "motion":
                 return a > 0 and divmod(y, a) == (b, 0)
             case "algebra":
-                return a * y + b == a * a + b
+                return a > 0 and a * y + b == self.constant
             case "inventory":
                 return y + b == a
             case _:
@@ -61,7 +69,7 @@ def assess(task: Task, candidate: str, *, retries: int = 1) -> tuple[str, dict]:
             case "multiplication" | "motion" | "geometry":
                 candidate = str(a * b)
             case "algebra":
-                candidate = str(a)
+                candidate = str((task.constant - b) // a)
             case "inventory":
                 candidate = str(a - b)
     raise ValueError("Unverified response")

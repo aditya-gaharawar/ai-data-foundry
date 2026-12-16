@@ -310,7 +310,10 @@ def _process(run_id):
     if plan:
         report["curriculum"] = metrics(samples)
         report["checks"].append("integer-inverse@1")
-        report["passed"] = report["passed"] and report["curriculum"]["verified"] == len(samples)
+        report["passed"] = (
+            report["passed"]
+            and report["curriculum"]["verified"] == len(samples) == report["curriculum"]["unique_problems"]
+        )
     if curation_snapshot:
         report["passed"] = report["passed"] and curation_snapshot["quality"]["passed"]
         report["curation"] = curation_snapshot["quality"]
