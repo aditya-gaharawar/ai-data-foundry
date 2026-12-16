@@ -189,8 +189,8 @@ def register(app):
     from fastapi import Request, Response
 
     from .models import Version
-    from .recipes import parse_jsonl
     from .request_data import DB, Auth, get
+    from .sample_pages import find_sample
     from .storage import read_artifact
 
     @app.get("/v1/simulations/capabilities", tags=["Simulation"])
@@ -221,14 +221,7 @@ def register(app):
     def simulation_artifact(version_id: str, sample_id: str, kind: str, request: Request, p: Auth, db: DB):
         p.require("datasets:read")
         version = get(db, Version, version_id, p.organization_id)
-        sample = next(
-            (
-                row
-                for row in parse_jsonl(read_artifact(version.manifest["data_artifact"]))
-                if row["sample_id"] == sample_id
-            ),
-            None,
-        )
+        sample = find_sample(db, version, sample_id)
         if not sample or kind not in {"mask", "scene"} or "simulation" not in sample["payload"]:
             raise Problem(404, "NOT_FOUND", "Simulation artifact not found.")
         artifact = sample["payload"]["simulation"][kind + "_artifact"]

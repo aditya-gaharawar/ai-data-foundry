@@ -399,23 +399,23 @@ def register(app):
             .where(ComputeJob.lease_agent_id == agent.id, ComputeJob.status == "LEASED")
         ):
             return {"job": None, "reason": "This agent already holds a live lease."}
+        free_cpu = min(pool.capabilities["cpu_cores"] - used_cpu, agent.capabilities["cpu_cores"])
+        free_memory = min(pool.capabilities["memory_gib"] - used_memory, agent.capabilities["memory_gib"])
         rows = db.scalars(
             select(ComputeJob)
             .where(
                 ComputeJob.organization_id == agent.organization_id,
                 ComputeJob.pool_id == pool.id,
                 ComputeJob.status == "QUEUED",
+                ComputeJob.requirements["cpu_cores"].as_integer() <= free_cpu,
+                ComputeJob.requirements["memory_gib"].as_float() <= free_memory,
+                ComputeJob.requirements["engine"].as_string().in_(list(agent.capabilities["engines"])),
             )
-            .order_by(ComputeJob.created_at)
+            .order_by(ComputeJob.created_at, ComputeJob.id)
             .with_for_update(skip_locked=True)
             .limit(20)
         ).all()
         for job in rows:
-            if (
-                used_cpu + job.requirements["cpu_cores"] > pool.capabilities["cpu_cores"]
-                or used_memory + job.requirements["memory_gib"] > pool.capabilities["memory_gib"]
-            ):
-                continue
             if not compatibility(agent.capabilities, job.requirements)[0]:
                 continue
             version = db.scalar(

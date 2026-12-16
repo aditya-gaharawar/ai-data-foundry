@@ -69,6 +69,7 @@ from .operations import register as register_operations
 from .providers import register as register_providers
 from .recipes import GenerateConfig, compile_recipe, parse_jsonl, validate_sample_schema
 from .request_data import DB, Auth, audit, commit, get, page, public, replay
+from .sample_pages import find_sample, sample_page
 from .scim import register as register_scim
 from .security import (
     ROLES,
@@ -1093,12 +1094,11 @@ def samples(
         )
     if not version:
         return {"items": [], "total": 0, "offset": offset, "next_offset": None}
-    values = parse_jsonl(read_artifact(version.manifest["data_artifact"]))
     return {
-        "items": values[offset : offset + limit],
-        "total": len(values),
+        "items": sample_page(version, offset, limit),
+        "total": version.sample_count,
         "offset": offset,
-        "next_offset": offset + limit if offset + limit < len(values) else None,
+        "next_offset": offset + limit if offset + limit < version.sample_count else None,
     }
 
 
@@ -1108,8 +1108,7 @@ def sample_image(dataset_id: str, version_id: str, sample_id: str, p: Auth, db: 
     version = get(db, Version, version_id, p.organization_id)
     if version.dataset_id != dataset_id or version.manifest.get("modality") != "image":
         raise Problem(404, "NOT_FOUND", "Image not found.")
-    values = parse_jsonl(read_artifact(version.manifest["data_artifact"]))
-    sample = next((value for value in values if value["sample_id"] == sample_id), None)
+    sample = find_sample(db, version, sample_id)
     if not sample:
         raise Problem(404, "NOT_FOUND", "Image not found.")
     data = read_artifact(sample["payload"]["image"]["artifact"])

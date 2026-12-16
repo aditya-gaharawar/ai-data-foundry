@@ -16,8 +16,10 @@ from .storage import put_immutable, read_artifact
 def prepare_source(run_id, organization_id, node, heartbeat):
     from .references import reference_guard
 
-    with reference_guard(organization_id):
-        return _prepare_source(run_id, organization_id, node, heartbeat)
+    if node["type"] == "simulate":
+        with reference_guard(organization_id):
+            return _prepare_source(run_id, organization_id, node, heartbeat)
+    return _prepare_source(run_id, organization_id, node, heartbeat)
 
 
 def _prepare_source(run_id, organization_id, node, heartbeat):
@@ -81,12 +83,21 @@ def _prepare_source(run_id, organization_id, node, heartbeat):
     else:
         config = SimulationConfig.model_validate(node["config"]).model_dump()
         prepared = render_scene(config, organization_id, heartbeat, cancelled)
+    if node["type"] == "simulate":
+        return _accept_source(run_id, organization_id, prepared)
+    from .references import reference_guard
+
+    with reference_guard(organization_id):
+        return _accept_source(run_id, organization_id, prepared)
+
+
+def _accept_source(run_id, organization_id, prepared):
     artifact = put_immutable(organization_id, canonical(prepared), "application/json")
     with Session.begin() as db:
         run = db.scalar(
             select(Run).where(Run.id == run_id, Run.organization_id == organization_id).with_for_update()
         )
-        if run.cancel_requested:
+        if run.cancel_requested or run.status in {"FAILED", "CANCELLED", "SUCCEEDED"}:
             raise Problem(409, "CANCELLED", "Source completion was cancelled before acceptance.")
         if run.checkpoint.get("source_artifact"):
             return json.loads(read_artifact(run.checkpoint["source_artifact"]))

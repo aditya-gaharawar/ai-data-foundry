@@ -39,6 +39,7 @@ from .models import (
 from .policies import check_publication_policy, pii_transform
 from .recipes import GenerateConfig, compile_recipe, generate_text, parse_jsonl, quality_report
 from .retention import erase_artifacts, fail_erasure
+from .sample_pages import CHUNK_ROWS
 from .security import canonical, cipher, digest, validate_webhook_url, webhook_signature
 from .source_executions import prepare_source
 from .storage import put_immutable, read_artifact
@@ -196,7 +197,7 @@ def _process(run_id):
         )
     samples = transformed
     version_id = "ver_" + run_id.removeprefix("run_")
-    for index in range(0, len(samples), 100):
+    for index in range(0, len(samples), CHUNK_ROWS):
         activity.heartbeat({"offset": index})
         started = time.monotonic()
         with Session.begin() as db:
@@ -207,10 +208,10 @@ def _process(run_id):
                 raise Problem(409, "CANCELLED", "Cancellation acknowledged at a safe checkpoint.")
             checkpoint = dict(run.checkpoint)
             chunks = list(checkpoint["chunks"])
-            chunk_number = index // 100
+            chunk_number = index // CHUNK_ROWS
             if len(chunks) > chunk_number:
                 continue
-            batch = samples[index : index + 100]
+            batch = samples[index : index + CHUNK_ROWS]
             cost = len(batch) * checkpoint["rate_micro_usd"]
             if cost > run.reserved_micro or run.spent_micro + cost > run.max_budget_micro:
                 emit(db, run, "budget.exhausted", {"run_id": run.id})
@@ -356,11 +357,10 @@ def publish_run(run_id: str):
         raw = b"".join(read_artifact(chunk) for chunk in run.checkpoint["chunks"])
         from .evaluation import holdout_lock, reject_contamination
 
+        envelopes = parse_jsonl(raw)
         holdout_lock(db, run.organization_id)
         try:
-            reject_contamination(
-                db, run.organization_id, [item["payload"] for item in parse_jsonl(raw)], target
-            )
+            reject_contamination(db, run.organization_id, [item["payload"] for item in envelopes], target)
         except Problem as error:
             terminate(db, run, "FAILED", error.code, error.message)
             return
@@ -394,7 +394,7 @@ def publish_run(run_id: str):
                 terminate(db, run, "FAILED", error.code, error.message)
                 return
         if source_kind == "simulate":
-            rendered = parse_jsonl(raw)
+            rendered = envelopes
             categories = sorted(
                 {box["label"] for sample in rendered for box in sample["annotation"]["boxes"]}
             )
@@ -450,6 +450,7 @@ def publish_run(run_id: str):
             "sample_schema": target.sample_schema,
             "sample_format": "foundry.sample-envelope/1.0",
             "data_artifact": data_artifact,
+            "sample_pages": {"rows_per_chunk": CHUNK_ROWS, "chunks": run.checkpoint["chunks"]},
             "recipe_revision_id": revision.id,
             "recipe_sha256": revision.digest,
             "recipe": revision.definition,
@@ -486,7 +487,7 @@ def publish_run(run_id: str):
         db.flush()
         from .evaluation import index_version
 
-        index_version(db, version, parse_jsonl(raw))
+        index_version(db, version, envelopes)
         db.add(
             Audit(
                 id=uid("aud"),
