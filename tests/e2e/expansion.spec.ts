@@ -559,11 +559,27 @@ test("Governance console records policy, legal hold, independent request, and SC
       .getByRole("button", { name: "I saved the credential", exact: true })
       .click();
     const row = page.locator(".record-row").filter({ hasText: tokenName });
+    const revoked = page.waitForResponse(
+      (response) =>
+        /\/api\/v1\/governance\/scim-tokens\/[^/]+\/revoke$/.test(
+          response.url(),
+        ) && response.request().method() === "POST",
+    );
     await row.getByRole("button", { name: "Revoke", exact: true }).click();
+    const response = await revoked;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({
+      name: tokenName,
+      revoked: true,
+    });
     await expect(
       row.getByText("foundry.local · Revoked", { exact: true }),
     ).toBeVisible();
     await screenshot(page, "governance-policy-approval-light");
+    await page.reload();
+    await expect(
+      row.getByText("foundry.local · Revoked", { exact: true }),
+    ).toBeVisible();
   } finally {
     await api(page, "/governance/policies", "POST", { definition: {} });
   }

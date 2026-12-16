@@ -338,3 +338,7 @@ No commercial inference, training, GPU throughput, real hardware, general deskto
 ### External test preparation
 
 Prepared the pinned GSM8K test split on four ranks (330, 330, 330 and 329 questions). cmp on the default and external training files exited 0 with 816 examples in each. Ruff and the focused pytest selection above exited 0 with 26 tests. Added read-only completed Batch retrieval. No credentials were used and no provider response, fine-tuning result or hardware throughput is claimed. No change to existing admission or billing.
+
+### SCIM revocation regression
+
+Push workflow 49832984333 failed the browser assertion for a newly revoked provisioning token. The same commit passed the browser phase on PR run 49833004331. The console previously discarded the mutation result and relied on a global refetch. It now copies only the server-confirmed revoked flag into the matching organization and token, cancels older list reads and revalidates the scoped list. The browser test additionally checks the POST status and response identity and verifies persistence after a reload. The exact timing of the original intermittent failure was not captured. See the final commit checks for regression evidence.
