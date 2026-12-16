@@ -49,7 +49,10 @@ def main():
                     "content": "Write one short synthetic instruction example. Return JSON with prompt and response strings. Avoid personal information. "
                     + request["instructions"],
                 },
-                {"role": "user", "content": f"Example {index + 1}. Write one short question and one brief answer."},
+                {
+                    "role": "user",
+                    "content": f"Example {index + 1}. Write one short question and one brief answer.",
+                },
             ],
             response_format={"type": "json_object", "schema": generation_schema},
             max_tokens=request["max_output_tokens"],

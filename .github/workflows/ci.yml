@@ -83,12 +83,18 @@ jobs:
       - run: make lint
       - run: make test
       - run: make test-load
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make test-integration
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make test-security
         if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make test-e2e
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
         if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make smoke
+        if: "!cancelled() && steps.services.outcome == 'success'"
+      - run: make test-recovery
         if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make scan-security
         if: "!cancelled() && steps.services.outcome == 'success'"
