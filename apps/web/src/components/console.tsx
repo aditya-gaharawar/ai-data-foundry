@@ -170,6 +170,7 @@ export function Console({ path }: { path: string[] }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["session"],
+    refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       try {
         return await request<SessionInfo>("/auth/session", { signal });

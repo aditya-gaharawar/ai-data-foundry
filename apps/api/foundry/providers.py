@@ -172,7 +172,7 @@ def infer_local(config: dict, heartbeat, cancelled):
                         )
                     time.sleep(0.25)
                 if process.returncode == 42:
-                    raise Problem(422, "PROVIDER_OUTPUT_INVALID", "The model did not return complete JSON.")
+                    raise Problem(422, "PROVIDER_OUTPUT_INVALID", "The model returned an empty field.")
                 if process.returncode == 43:
                     raise Problem(422, "PROVIDER_OUTPUT_INVALID", "Generated JSON failed validation.")
                 if process.returncode != 0 or not output_path.exists():

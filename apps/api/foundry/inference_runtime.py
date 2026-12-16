@@ -10,8 +10,6 @@ def main():
     from llama_cpp import Llama
 
     request = json.loads(Path(sys.argv[1]).read_text())
-    # Keep generation within the caller's output allowance. The full public
-    # schema remains the final authority even when generation is constrained.
     schema = {
         "type": "object",
         "properties": {
@@ -20,12 +18,6 @@ def main():
         },
         "required": ["prompt", "response"],
         "additionalProperties": False,
-    }
-    # Leave room for both field names, quotes and multi-token characters.
-    max_chars = max(8, (request["max_output_tokens"] - 24) // 3)
-    generation_schema = {
-        **schema,
-        "properties": {name: {**spec, "maxLength": max_chars} for name, spec in schema["properties"].items()},
     }
     llm = Llama(
         model_path=request["model_path"],
@@ -42,32 +34,46 @@ def main():
         raise RuntimeError("Disk-backed or user-supplied model caches are forbidden.")
     samples = []
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    for index in range(request["count"]):
+    validator = Draft202012Validator(schema)
+    budget = request["max_output_tokens"]
+
+    def complete(system, message, limit):
         result = llm.create_chat_completion(
             messages=[
-                {
-                    "role": "system",
-                    "content": "Write one short synthetic instruction example. Return JSON with prompt and response strings. Avoid personal information. "
-                    + request["instructions"],
-                },
-                {
-                    "role": "user",
-                    "content": f"Example {index + 1}. Write one short question and one brief answer.",
-                },
+                {"role": "system", "content": system},
+                {"role": "user", "content": message},
             ],
-            response_format={"type": "json_object", "schema": generation_schema},
-            max_tokens=request["max_output_tokens"],
+            max_tokens=limit,
             temperature=0.2,
         )
-        try:
-            value = json.loads(result["choices"][0]["message"]["content"])
-        except (ValueError, TypeError):
-            raise SystemExit(42) from None
-        if not Draft202012Validator(schema).is_valid(value):
-            raise SystemExit(43)
-        samples.append(value)
         for key in usage:
             usage[key] += result["usage"][key]
+        text = result["choices"][0]["message"]["content"]
+        if not isinstance(text, str) or not text.strip():
+            raise SystemExit(42)
+        return text.strip()
+
+    # Both fields come from the model. Encode the envelope in Python so JSON
+    # quoting and punctuation never consume the user's completion allowance.
+    for index in range(request["count"]):
+        before = usage["completion_tokens"]
+        prompt = complete(
+            "Write only one short synthetic question. Avoid personal information.",
+            f"Example {index + 1}. {request['instructions']} Return just the question.",
+            budget // 2,
+        )
+        remaining = budget - (usage["completion_tokens"] - before)
+        if remaining < 1:
+            raise SystemExit(43)
+        response = complete(
+            "Answer briefly without personal information. " + request["instructions"],
+            prompt,
+            remaining,
+        )
+        value = {"prompt": prompt, "response": response}
+        if not validator.is_valid(value) or usage["completion_tokens"] - before > budget:
+            raise SystemExit(43)
+        samples.append(value)
     Path(sys.argv[2]).write_text(json.dumps({"samples": samples, "usage": usage}))
 
 

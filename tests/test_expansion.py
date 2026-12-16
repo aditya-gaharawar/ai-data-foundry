@@ -408,7 +408,7 @@ def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners, se
     assert samples[0]["review_status"] == "UNREVIEWED_MODEL"
     assert samples[0]["payload"]["prompt"] and samples[0]["payload"]["response"]
     source = version["manifest"]["source_execution"]
-    assert source["usage"]["completion_tokens"] > 0
+    assert 0 < source["usage"]["completion_tokens"] <= tokens
     assert source["model"]["license"] == "Apache-2.0"
     assert source["external_cost_usd"] == 0
     assert "JSON schema" in source["verification"]

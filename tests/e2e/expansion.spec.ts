@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync, mkdirSync } from "node:fs";
 
 const password = readFileSync(".env", "utf8")
@@ -10,12 +11,14 @@ const password = readFileSync(".env", "utf8")
 const evidence = "verification/evidence/p07-p12/screenshots";
 mkdirSync(evidence, { recursive: true });
 
-async function signIn(page: Page) {
+async function signIn(
+  page: Page,
+  email = "alex@foundry.local",
+  secret = password,
+) {
   await page.goto("/login");
-  await page
-    .getByLabel("Email address", { exact: true })
-    .fill("alex@foundry.local");
-  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(secret);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true }),
@@ -702,6 +705,18 @@ test("All expansion pages are accessible and fit desktop, tablet, mobile, and 20
 }) => {
   test.setTimeout(240000);
   await signIn(page);
+  // Exercise the populated workspace with a dedicated account so page scans
+  // don't share the preceding workload's per-principal request allowance.
+  const email = `browser-layout-${Date.now()}@foundry.local`;
+  const secret = randomBytes(24).toString("hex");
+  await api(page, "/members", "POST", {
+    name: "Browser accessibility reviewer",
+    email,
+    password: secret,
+    role: "Admin",
+  });
+  await page.context().clearCookies();
+  await signIn(page, email, secret);
   const pages = [
     ["teacher", "Generate with provenance"],
     ["simulations", "From scene to sample"],
