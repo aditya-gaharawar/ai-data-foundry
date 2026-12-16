@@ -1,0 +1,24 @@
+{
+  "name": "Multilingual numeracy",
+  "schema_version": "1.0",
+  "nodes": [
+    {
+      "id": "source",
+      "type": "generate",
+      "config": {
+        "engine": "verified.text@1",
+        "count": 120,
+        "seed": 42,
+        "curriculum": {
+          "topics": {"addition": 1, "multiplication": 1, "algebra": 1, "geometry": 1, "motion": 1, "inventory": 1},
+          "languages": {"en": 6, "hi": 2, "hinglish": 2},
+          "difficulty": {"foundation": 2, "intermediate": 3, "advanced": 2, "expert": 1}
+        }
+      }
+    },
+    {"id": "validate", "type": "validate", "config": {"minimum_samples": 120, "max_invalid_ratio": 0, "max_duplicate_ratio": 0}},
+    {"id": "publish", "type": "publish", "config": {}}
+  ],
+  "edges": [{"from": "source", "to": "validate"}, {"from": "validate", "to": "publish"}],
+  "budget": {"currency": "USD", "maximum": 1}
+}

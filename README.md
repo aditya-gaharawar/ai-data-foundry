@@ -27,6 +27,10 @@ expired sessions clear cached workspace data, the proxy bounds streamed control
 requests, and readiness checks report each dependency independently. See
 [local operations](docs/runbooks/local-operations.md).
 
+## Verified generation
+
+Open **Verified generation** to build multilingual practice sets, review estimated costs and inspect verification results. The [generation guide](docs/runbooks/generation.md) covers curriculum recipes, teacher and critic inference, protected evaluations, physics labels, replayable inventory traces, and JSONL or Parquet training shards. Try the [120-record example](examples/verified-curriculum.json).
+
 ## Start
 
 Requirements: Linux AMD64, Node 24, pnpm 11.25, Python 3.12, uv 0.13.4,

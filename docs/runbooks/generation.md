@@ -1,0 +1,52 @@
+# Generation and evaluation
+
+Start from the README setup. For an existing local installation, drain workers and take a backup before applying the additive search migration with `uv run alembic upgrade head`. Run `uv run alembic check` before restarting. The new prompt key is nullable for existing records. Allow a maintenance window for creating the index on large tables. Old protected text versions without prompt keys require a sealed-content read during overlap checks. Keep the additive schema if rolling back the application.
+
+## First verified run
+
+1. Create a text dataset with training permission and a schema that accepts the standard prompt and response plus metadata. Keep benchmarks separate.
+2. Open **Verified generation** at `/generation`. Pick the dataset, size and seed. Adjust the relative weights. A zero in the console removes a category. In the API, omit it. Each group needs a positive integer weight.
+3. Choose **Save and estimate**. Check the nonbillable estimate, then choose **Generate verified samples**. The console uses a $10 internal cap for custom plans. An approved proposal carries its own cap.
+4. Review measured counts, repairs and failed constraints. Follow the dataset link to inspect the published version and download its JSONL. Use the exact version shown on the run when multiple jobs target a dataset.
+
+The same workflow accepts [this recipe](../../examples/verified-curriculum.json) as the definition of a standard recipe. The original deterministic generator still works. The new generator uses six integer task families with English, Hindi and Hinglish templates. The example produces 20 tasks per skill and language counts of 72, 24 and 24. Largest-remainder allocation controls each marginal independently. It does not guarantee each possible combination. Difficulty controls the magnitude of the operands. It is not a human assessment of difficulty.
+
+Verification checks inverse arithmetic, task text, unique identities, the dataset schema, privacy policy and source rights. Inventory examples also execute and replay stock movements in isolated in-memory SQLite. A bounded correction records a rejected candidate if repair is necessary. A failed check prevents publication under the example recipe. No human preference or factual-quality score is inferred. Reproduction requires the original revision, seed and worker code. Use the immutable export as the authoritative snapshot.
+
+## Feedback and holdouts
+
+Use Evaluations to import evidence for a protected benchmark. Name slices after supported topics or use `arithmetic` for addition and multiplication. A proposal maps supported failing slices to relative weights, discounting very small totals. An approver must review it. The console lists approved proposals with supported topics and positive sample counts. Each linked estimate and launch checks the per-run limit, scope and approved mix. Reusing an approval does not impose a cumulative cap. The organization budget still applies.
+
+Exact payload hashes and normalized prompts protect against direct overlap. Supported patterns also identify operand swaps for commutative operations, translated templates and altered answers. This check cannot rule out arbitrary paraphrases. Never give a generator the held-out examples. Inspect related task families separately before drawing conclusions.
+
+## Train from an authorized download
+
+Use the SHA-256 value in the authenticated version manifest under `data_artifact.sha256`. Do not substitute a locally recomputed checksum. Use an empty, private parent directory and a fresh destination name. For this example the download is `samples.jsonl`.
+
+```sh
+read -r -p 'Manifest SHA-256? ' SHA
+uv run python -m foundry.training samples.jsonl sft-data --sha256 "$SHA" --kind sft
+uv run python -m foundry.training samples.jsonl pairs --sha256 "$SHA" --kind dpo
+uv run python -m foundry.training samples.jsonl rewards --sha256 "$SHA" --kind reward
+uv run --with pyarrow==26.0.1 python -m foundry.training samples.jsonl parquet-data --sha256 "$SHA" --kind sft --encoding parquet
+```
+
+The converter accepts original verified engine envelopes, rechecks the answer and training flag, rejects mixed versions, and writes a manifest with per-shard checksums. Default shard size is 1,000. DPO negatives are deliberately incorrect synthetic answers. The reward export contains ground truth and structured verifier inputs. Use `--kind trajectory` only with an inventory-only plan. Parquet serializes heterogeneous tool steps as JSON strings. Offline copies cannot detect later rights changes. Confirm current authorization and retention before use.
+
+## Model review
+
+Install the optional local engine according to the README. The primary manifest lives under `.local/models`. An operator can place additional trusted ChatML-compatible Apache-2.0 GGUF manifests beside it with names ending in `.manifest.json`. Follow the installed manifest format, use distinct model references and record the real weights path, license, byte count, origin, revision and SHA-256. Only install reviewed weights. The digest check alone cannot validate licensing or a malicious operator file.
+
+Register each connection in Teacher Studio and record consent. Sampling controls include temperature and top-p. An optional critic contributes a separate note and usage evidence. The manifest indicates when both roles share the same weights. Keep critic notes out of training targets. All such outputs remain unreviewed. The local worker serializes requests, reuses weights within one tenant and replaces the child when the tenant or weights change. A changed model or revoked connection can stop a run. There is no hosted model billing or external dispatch.
+
+Run the following after installing the optional model to review a small authorized training export. The command uses the pinned local model and prints row pairs and cosine scores without modifying the source. The model is not calibrated for semantic similarity. Compare thresholds with reviewed labels before using these suggestions. Limit each review to 500 nonempty text prompts of at most 1,024 characters and 20 MiB in total.
+
+```sh
+uv run --no-sync python -m foundry.diversity samples.jsonl --sha256 "$SHA" --threshold 0.97
+```
+
+## Simulation and measurement
+
+In Simulation Studio select a primitive, choose gravity and bounce and set three frames. The console samples at 4 fps. The API accepts `motion` set to `drop`, `gravity` in metres per second squared, `restitution` from 0 to 0.95 and `randomize` for camera and background variation. Position and velocity use an analytic vertical drop onto a stationary plane. RGB, masks, camera poses and GLB scenes remain aligned. This is a simplified single-object environment.
+
+Run `uv run python scripts/benchmark_generation.py` to fit five trials of a small topic classifier. Each trial uses 360 training and 360 evaluation rows, disjoint operand bands, equal training counts and a second set of phrasings. The multilingual mix and wording change across experiments. The second set informed development, so treat it as a diagnostic. This experiment cannot establish LLM reasoning gains. For release decisions freeze a new independent test set and compare the same model, training budget and seeds on the intended downstream task.
