@@ -18,6 +18,7 @@ from temporalio.worker import Worker
 from .compute import expire_leases
 from .config import settings
 from .curation import frozen_input, image_exports
+from .curriculum import generate, metrics
 from .db import Session, now, uid
 from .errors import Problem
 from .media import upload_samples
@@ -156,6 +157,7 @@ def _process(run_id):
         policy, schema = target.policy, target.sample_schema
         org_id = run.organization_id
         curated, curation_snapshot = [], None
+        plan = None
         deferred = order[0]["type"] in {"teacher", "image_generate", "simulate"}
         if policy.get("allowed_training_use") is not True:
             raise Problem(403, "POLICY_BLOCKED", "Source rights do not permit this operation.")
@@ -182,9 +184,15 @@ def _process(run_id):
                     422, "CAPABILITY_UNAVAILABLE", "The deterministic generator supports text only."
                 )
             config = GenerateConfig.model_validate(order[0]["config"])
-            samples = generate_text(config.count, config.seed)
+            plan = config.curriculum
+            samples = [] if plan else generate_text(config.count, config.seed)
             origin = {"engine": config.engine, "seed": config.seed, "reproducibility": "deterministic"}
         log(db, run, "run.started", "CPU execution started; durable checkpoints enabled.")
+    if plan:
+        try:
+            samples = generate(plan, config.count, config.seed)
+        except ValueError as exc:
+            raise Problem(422, "GENERATION_EXHAUSTED", "Could not verify enough unique examples.") from exc
     if deferred:
         prepared = prepare_source(run_id, org_id, order[0], lambda: activity.heartbeat("source-execution"))
         curated = prepared["samples"]
@@ -299,6 +307,10 @@ def _process(run_id):
     activity.heartbeat("verifying")
     report = quality_report(samples, schema, order[1]["config"])
     report["pii"] = pii_report
+    if plan:
+        report["curriculum"] = metrics(samples)
+        report["checks"].append("integer-inverse@1")
+        report["passed"] = report["passed"] and report["curriculum"]["verified"] == len(samples)
     if curation_snapshot:
         report["passed"] = report["passed"] and curation_snapshot["quality"]["passed"]
         report["curation"] = curation_snapshot["quality"]
