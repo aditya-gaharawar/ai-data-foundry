@@ -188,7 +188,7 @@ def render_scene(config, organization_id, heartbeat, cancelled):
 def register(app):
     from fastapi import Request, Response
 
-    from .api import DB, Auth, get
+    from .request_data import DB, Auth, get
     from .models import Version
     from .recipes import parse_jsonl
     from .storage import read_artifact

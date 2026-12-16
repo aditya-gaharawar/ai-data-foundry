@@ -92,7 +92,7 @@ def materialize_run_notice(db, event):
 
 
 def output(db, p, record):
-    from .api import get
+    from .request_data import get
 
     target = None
     kind = record.resource_kind
@@ -120,7 +120,7 @@ def output(db, p, record):
 
 
 def register(app):
-    from .api import DB, Auth, commit, replay
+    from .request_data import DB, Auth, commit, replay
 
     def owned(db, p, identifier):
         record = db.scalar(

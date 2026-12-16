@@ -192,7 +192,7 @@ def infer_local(config: dict, heartbeat, cancelled):
 
 
 def register(app):
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
     from .db import now, uid
 
     def output(record):

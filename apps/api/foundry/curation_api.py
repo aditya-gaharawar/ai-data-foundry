@@ -97,7 +97,7 @@ class AnnotationTaskOut(BaseModel):
 
 def register(app):
     # Imported after core route initialization; execution modules never import the HTTP app.
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     def editable(db, identifier, org):
         record = db.scalar(

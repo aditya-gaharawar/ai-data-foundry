@@ -138,7 +138,7 @@ def erasure_plan(db, dataset):
 
 
 def public_erasure(record):
-    from .api import public
+    from .request_data import public
 
     data = public(record)
     result = record.result or {}

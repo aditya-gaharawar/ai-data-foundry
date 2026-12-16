@@ -222,7 +222,7 @@ def readiness(db, org):
 
 
 def register(app):
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     @app.get("/v1/operations/status", tags=["Operations"])
     def operations_status(p: Auth, db: DB):

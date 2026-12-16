@@ -198,7 +198,7 @@ class FeedbackDecision(Strict):
 
 
 def register(app):
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     @app.get("/v1/versions/{version_id}/distribution", tags=["Evaluation"])
     def version_distribution(version_id: str, p: Auth, db: DB):

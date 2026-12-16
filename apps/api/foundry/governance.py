@@ -73,7 +73,7 @@ def reject_active_schedules(db, target):
 
 
 def register(app):
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     def locked_erasure(db, identifier, p, include_erased=False):
         row = get(db, ErasureRequest, identifier, p.organization_id, include_erased=include_erased)
