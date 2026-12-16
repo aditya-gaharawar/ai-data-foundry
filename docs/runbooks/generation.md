@@ -50,3 +50,19 @@ uv run --no-sync python -m foundry.diversity samples.jsonl --sha256 "$SHA" --thr
 In Simulation Studio select a primitive, choose gravity and bounce and set three frames. The console samples at 4 fps. The API accepts `motion` set to `drop`, `gravity` in metres per second squared, `restitution` from 0 to 0.95 and `randomize` for camera and background variation. Position and velocity use an analytic vertical drop onto a stationary plane. RGB, masks, camera poses and GLB scenes remain aligned. This is a simplified single-object environment.
 
 Run `uv run python scripts/benchmark_generation.py` to fit five trials of a small topic classifier. Each trial uses 360 training and 360 evaluation rows, disjoint operand bands, equal training counts and a second set of phrasings. The multilingual mix and wording change across experiments. The second set informed development, so treat it as a diagnostic. This experiment cannot establish LLM reasoning gains. For release decisions freeze a new independent test set and compare the same model, training budget and seeds on the intended downstream task.
+
+### Wording and answer evaluation
+
+In the generation form, select **Include more word problems and alternate phrasing** or set `curriculum.wording` to `"varied"`. Each skill and language pair cycles through four shuffled phrasings before repeating. Counts within that pair differ by at most one. Omitting the setting keeps `"classic"` and its two original phrasings. The same seed and weights preserve problem identities, difficulty, operands and answers. Keep all versions of a problem in the same split. These are synthetic exercises and large numbers can make story contexts unrealistic.
+
+Run `uv run python scripts/benchmark_transfer.py` for a paired comparison. Both arms use the same 360 multilingual problems per seed, with five seeds and a fixed word-based topic classifier. This differs from the half-English training baseline in the earlier experiment. The check rejects overlapping task identities and exact normalized template reuse. The frozen set has just 18 distinct phrasings, each used three times. It was committed before the new wording and has since been examined during development. Use fresh independent examples for any release claim.
+
+| Topic accuracy | Classic | Varied |
+| --- | ---: | ---: |
+| Familiar wording | 100.00% | 99.33% |
+| Development paraphrases | 44.94% | 54.06% |
+| Frozen paraphrases | 56.67% | 54.44% |
+
+The additional templates help on some slices and regress on others. Keep the default for existing workloads. Measure your own target language and task before adopting the option.
+
+After `make local-model`, run `uv run --no-sync python scripts/benchmark_answers.py`. This runs the verified local model on 54 questions with greedy decoding and a 16-token limit. Only canonical integer answers after trimming whitespace receive credit. Invalid formats, extra explanations and empty replies count as failures. The report separates invalid outputs from incorrect numbers. CI logs this diagnostic without requiring a minimum score. It measures the existing model without training or deterministic answer repair. It cannot demonstrate that training on either dataset improves reasoning.
