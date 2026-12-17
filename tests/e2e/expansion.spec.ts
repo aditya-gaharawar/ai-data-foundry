@@ -884,3 +884,80 @@ test("Verified generation publishes exact quotas and reports coverage", async ({
   await screenshot(page, "verified-generation-mobile");
   await panel.locator("details").screenshot({ path: `${evidence}/distillation-mobile.png` });
 });
+
+test("Reviewed student mistakes produce exactly the approved practice groups", async ({
+  page,
+}) => {
+  test.setTimeout(240000);
+  await signIn(page);
+  const data = await createDataset(page);
+  const training = await generate(page, data);
+  const held = await createDataset(
+    page,
+    "text",
+    "Practice holdout " + Date.now(),
+  );
+  const frozen = await generate(page, held, Date.now() % 10000000, true);
+  await api(page, `/governance/datasets/${held.id}`, "POST", {
+    expected_revision: 1,
+    action: "protect_holdout",
+    note: "Synthetic fixture to verify grouped practice generation",
+  });
+  const benchmark = await api<{ id: string }>(page, "/benchmarks", "POST", {
+    name: "Practice fixture " + Date.now(),
+    version_id: frozen.version.id,
+    external_ref: "fixture:" + Date.now(),
+    source_kind: "synthetic_fixture",
+    independent_of_training: true,
+  });
+  await page.goto("/evaluations");
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  await field("Training dataset").selectOption(data.id);
+  await field("Training version").selectOption(training.version.id);
+  await field("Fixed benchmark").selectOption(benchmark.id);
+  await field("Evaluated model reference").fill("synthetic-fixture");
+  await field("External evaluation run reference").fill(
+    "fixture:" + Date.now(),
+  );
+  await field("Practice strategy").selectOption("practice");
+  await field("Student results by group").fill(
+    "algebra/hi/advanced 0 10\nmotion/en/foundation 5 10",
+  );
+  await field("Evidence and limitations").fill(
+    "Synthetic counts to exercise the practice workflow only.",
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Import results").click();
+  await expect(
+    page.getByText("Evaluation imported with immutable evidence.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const pending = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/v1/feedback") && r.request().method() === "POST",
+  );
+  await button("Save feedback proposal").click();
+  const proposal = await (await pending).json();
+  await api(page, `/feedback/${proposal.id}/decision`, "POST", {
+    decision: "approve",
+    note: "Reviewed synthetic groups.",
+  });
+  await page.goto("/generation");
+  await field("Training dataset").selectOption(data.id);
+  await field("Curriculum").selectOption(proposal.id);
+  await expect(field("Sample count")).toHaveValue("30");
+  await expect(field("Sample count")).not.toBeEditable();
+  await button("Save and estimate").click();
+  await button("Generate verified samples").click();
+  const published = page.getByRole("region", { name: "Published practice" });
+  await expect(published).toBeVisible({ timeout: 60000 });
+  await expect(
+    published.getByLabel("algebra/hi/advanced samples"),
+  ).toHaveAttribute("value", "20");
+  await expect(
+    published.getByLabel("motion/en/foundation samples"),
+  ).toHaveAttribute("value", "10");
+  await screenshot(page, "approved-practice");
+});
