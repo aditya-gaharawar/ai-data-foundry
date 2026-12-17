@@ -1,0 +1,12 @@
+{
+  "mode": "loopback",
+  "origin": "http://127.0.0.1:8000",
+  "teacher": "",
+  "source_terms_version": "",
+  "approval": "",
+  "policy_decision": "deny",
+  "permitted_use": "distillation",
+  "allow_prompt_transfer": false,
+  "expires": null,
+  "token_field": "max_tokens"
+}
