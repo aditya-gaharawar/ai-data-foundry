@@ -49,8 +49,11 @@ def check_templates():
     from benchmark_answers import QUESTIONS
     from benchmark_generation import PROBES
     from foundry.curriculum import BANKS
+    from foundry.practice_templates import PRACTICE_BANKS
 
-    templates = {normalize(p) for bank in BANKS for group in bank.values() for p in group}
+    templates = {
+        normalize(p) for bank in (*BANKS, *PRACTICE_BANKS.values()) for group in bank.values() for p in group
+    }
     for suite in (PROBES, QUESTIONS):
         if any(normalize(p) in templates for group in suite.values() for p in group):
             raise ValueError("Evaluation template in training bank")
