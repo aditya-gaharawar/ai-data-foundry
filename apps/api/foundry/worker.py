@@ -3,6 +3,7 @@ import json
 import logging
 import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -27,19 +28,23 @@ from .models import (
     Curation,
     Dataset,
     Delivery,
+    Evaluation,
     Export,
+    Feedback,
     Heartbeat,
     Organization,
     Outbox,
     RecipeRevision,
     Run,
     RunEvent,
+    SearchEntry,
     Upload,
     Usage,
     Version,
     Webhook,
 )
 from .policies import check_publication_policy, pii_transform
+from .practice import practice_rows
 from .recipes import GenerateConfig, compile_recipe, generate_text, parse_jsonl, quality_report
 from .retention import erase_artifacts, fail_erasure
 from .sample_pages import CHUNK_ROWS
@@ -158,6 +163,8 @@ def _process(run_id):
         org_id = run.organization_id
         curated, curation_snapshot = [], None
         plan = None
+        quotas = None
+        excluded = set()
         deferred = order[0]["type"] in {"teacher", "image_generate", "simulate"}
         if policy.get("allowed_training_use") is not True:
             raise Problem(403, "POLICY_BLOCKED", "Source rights do not permit this operation.")
@@ -187,10 +194,35 @@ def _process(run_id):
             plan = config.curriculum
             samples = [] if plan else generate_text(config.count, config.seed)
             origin = {"engine": config.engine, "seed": config.seed, "reproducibility": "deterministic"}
+            if config.feedback_id:
+                feedback = owned(db, Feedback, config.feedback_id, org_id)
+                if feedback.status != "APPROVED":
+                    raise Problem(409, "FEEDBACK_LIMIT", "The curriculum requires approval.")
+                quotas = feedback.proposal.get("practice_counts")
+                if quotas:
+                    evaluation = owned(db, Evaluation, feedback.evaluation_id, org_id)
+                    excluded = set(
+                        db.scalars(
+                            select(SearchEntry.prompt_key).where(
+                                SearchEntry.organization_id == org_id,
+                                SearchEntry.version_id == evaluation.version_id,
+                                SearchEntry.prompt_key.is_not(None),
+                            )
+                        )
+                    )
+                    origin.update(
+                        feedback_id=feedback.id,
+                        practice="joint-v1",
+                        evidence_sha256=feedback.proposal["evidence_sha256"],
+                    )
         log(db, run, "run.started", "CPU execution started; durable checkpoints enabled.")
     if plan:
         try:
-            samples = generate(plan, config.count, config.seed)
+            samples = (
+                practice_rows(quotas, config.seed, excluded)
+                if quotas
+                else generate(plan, config.count, config.seed)
+            )
         except ValueError as exc:
             raise Problem(422, "GENERATION_EXHAUSTED", "Could not verify enough unique examples.") from exc
     if deferred:
@@ -314,6 +346,11 @@ def _process(run_id):
             report["passed"]
             and report["curriculum"]["verified"] == len(samples) == report["curriculum"]["unique_problems"]
         )
+        if quotas:
+            actual = dict(Counter("/".join(row["tags"]) for row in samples))
+            report["curriculum"]["practice_counts"] = actual
+            report["checks"].append("approved-practice@1")
+            report["passed"] = report["passed"] and quotas == actual and len(samples) == config.count
     if curation_snapshot:
         report["passed"] = report["passed"] and curation_snapshot["quality"]["passed"]
         report["curation"] = curation_snapshot["quality"]

@@ -5,7 +5,14 @@ import Link from "next/link";
 import type { Dataset, Page, Recipe, Run, Quality, Version } from "@/lib/api";
 import { saveExport } from "@/lib/api";
 import { useResource, useWorkspace } from "./context";
-import { Button, Code, ErrorNotice, Loading, PageHeader, useAction } from "./ui";
+import {
+  Button,
+  Code,
+  ErrorNotice,
+  Loading,
+  PageHeader,
+  useAction,
+} from "./ui";
 
 type Weights = Record<string, number>;
 type Proposal = {
@@ -13,11 +20,16 @@ type Proposal = {
   status: string;
   proposal: {
     topic_weights?: Weights;
+    language_weights?: Weights;
+    difficulty_weights?: Weights;
+    practice_counts?: Weights;
+    practice_strategy?: string;
     suggested_sample_count: number;
     policy: { maximum_internal_budget_usd: number };
   };
 };
 type Report = {
+  practice_counts?: Weights;
   verified: number;
   repairs: number;
   topics: Weights;
@@ -40,6 +52,28 @@ function positive(weights: Weights) {
     Object.entries(weights).filter(([, weight]) => weight > 0),
   );
 }
+function PracticeCounts({ counts, title }: { counts: Weights; title: string }) {
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      {Object.entries(counts)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([group, n]) => (
+          <div className="gen-result" key={group}>
+            <span>{group.split("/").join(" · ")}</span>
+            <meter
+              aria-label={group + " samples"}
+              min={0}
+              max={Object.values(counts).reduce((a, b) => a + b, 0)}
+              value={n}
+            />
+            <span>{n}</span>
+          </div>
+        ))}
+    </section>
+  );
+}
+
 function Mix({
   title,
   weights,
@@ -124,8 +158,8 @@ function TrainingExport({ version }: { version: Version }) {
         </label>
         {teacher && (
           <small>
-            Configure grant.json for an approved OpenAI-compatible server or
-            a saved batch. Planning makes no model calls. See the distillation
+            Configure grant.json for an approved OpenAI-compatible server or a
+            saved batch. Planning makes no model calls. See the distillation
             guide in docs/runbooks before approving a run.
           </small>
         )}
@@ -174,6 +208,12 @@ function Outcome({ id }: { id: string }) {
             {data.quality?.invalid} invalid · {data.quality?.duplicates} exact
             duplicates
           </p>
+          {report.practice_counts && (
+            <PracticeCounts
+              counts={report.practice_counts}
+              title="Published practice"
+            />
+          )}
           {(
             [
               ["Topics", report.topics],
@@ -253,15 +293,16 @@ export function Generation() {
         Object.keys(x.proposal.topic_weights ?? {}).length > 0,
     ) ?? [];
   const proposal = options.find((x) => x.id === selected)?.proposal;
+  const practice = proposal?.practice_counts;
   const config = {
     engine: "verified.text@1",
     count,
     seed,
     curriculum: {
-      ...(varied ? { wording: "varied" } : {}),
+      ...(practice || varied ? { wording: "varied" } : {}),
       topics: positive(proposal?.topic_weights ?? topics),
-      languages: positive(languages),
-      difficulty: positive(difficulty),
+      languages: positive(proposal?.language_weights ?? languages),
+      difficulty: positive(proposal?.difficulty_weights ?? difficulty),
     },
     feedback_id: selected || undefined,
   };
@@ -392,6 +433,7 @@ export function Generation() {
                     min={1}
                     max={proposal?.suggested_sample_count ?? 10000}
                     required
+                    readOnly={!!practice}
                     value={count}
                     onChange={(e) => setCount(Number(e.target.value))}
                   />
@@ -409,34 +451,48 @@ export function Generation() {
                   />
                 </label>
               </div>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={varied}
-                  onChange={(e) => setVaried(e.target.checked)}
-                />{" "}
-                Include more word problems and alternate phrasing
-              </label>
-              <small>
-                Weights are relative. Set a weight to zero to exclude it. Keep
-                at least one positive weight per group.
-              </small>
-              <Mix
-                title="Skills"
-                weights={proposal?.topic_weights ?? topics}
-                change={setTopics}
-                locked={!!selected}
-              />
-              <Mix
-                title="Languages"
-                weights={languages}
-                change={setLanguages}
-              />
-              <Mix
-                title="Difficulty by operand size"
-                weights={difficulty}
-                change={setDifficulty}
-              />
+              {practice ? (
+                <>
+                  <small>
+                    The reviewed {proposal?.practice_strategy} allocation is
+                    fixed. Changing the seed generates different problems within
+                    those groups.
+                  </small>
+                  <PracticeCounts counts={practice} title="Approved practice" />
+                </>
+              ) : (
+                <>
+                  {" "}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={varied}
+                      onChange={(e) => setVaried(e.target.checked)}
+                    />{" "}
+                    Include more word problems and alternate phrasing
+                  </label>
+                  <small>
+                    Weights are relative. Set a weight to zero to exclude it.
+                    Keep at least one positive weight per group.
+                  </small>
+                  <Mix
+                    title="Skills"
+                    weights={proposal?.topic_weights ?? topics}
+                    change={setTopics}
+                    locked={!!selected}
+                  />
+                  <Mix
+                    title="Languages"
+                    weights={languages}
+                    change={setLanguages}
+                  />
+                  <Mix
+                    title="Difficulty by operand size"
+                    weights={difficulty}
+                    change={setDifficulty}
+                  />
+                </>
+              )}
             </fieldset>
             {!allowed && (
               <p>

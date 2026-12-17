@@ -66,6 +66,7 @@ from .models import (
 from .notifications import register as register_notifications
 from .openapi import enrich
 from .operations import register as register_operations
+from .practice import matches as matches_practice
 from .providers import register as register_providers
 from .recipes import GenerateConfig, compile_recipe, parse_jsonl, validate_sample_schema
 from .request_data import DB, Auth, audit, commit, get, page, public, replay
@@ -802,6 +803,7 @@ def estimate(db, p, revision):
                 proposal.status != "APPROVED"
                 or not config.curriculum
                 or config.curriculum.topics != limits.get("topic_weights")
+                or not matches_practice(config.curriculum, count, limits)
                 or count > limits["suggested_sample_count"]
                 or count * settings().local_rate_micro_usd
                 > float(limits["policy"]["maximum_internal_budget_usd"]) * 1e6
@@ -809,7 +811,7 @@ def estimate(db, p, revision):
                 raise Problem(
                     409,
                     "FEEDBACK_LIMIT",
-                    "Use the approved topics and stay inside the per-run sample and cost limits.",
+                    "Use the approved curriculum and stay inside the per-run sample and cost limits.",
                 )
     elif order[0]["type"] in {"teacher", "image_generate"}:
         from .providers import ImageGenerateConfig, TeacherConfig, require_provider

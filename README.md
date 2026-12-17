@@ -31,6 +31,8 @@ requests, and readiness checks report each dependency independently. See
 
 Open **Verified generation** to build multilingual practice sets, review estimated costs and inspect verification results. The [generation guide](docs/runbooks/generation.md) covers curriculum recipes, teacher and critic inference, protected evaluations, physics labels, replayable inventory traces, and JSONL or Parquet training shards. Try the [120-record example](examples/verified-curriculum.json).
 
+[Student practice](docs/runbooks/generation.md#student-practice) turns validation results into reviewed practice by skill, language and difficulty. You can also create a balanced supplement offline without running a model.
+
 [Student datasets and distillation](docs/runbooks/distillation.md) supports the existing verified generator, licensed OpenAI-compatible teachers and approved batch outputs. After a verified run, expand **Prepare student training data** for the signed download and local commands. To create a multilingual dataset without any model calls, run the following after bootstrap.
 
 ```sh

@@ -35,6 +35,38 @@ type Feedback = {
   proposal: Record<string, unknown>;
 };
 
+function parseGroups(text: string, prefix: string) {
+  const slices: { name: string; correct: number; total: number }[] = [];
+  const seen = new Set<string>();
+  let correct = 0,
+    total = 0;
+  for (const line of text.trim().split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const match = line
+      .trim()
+      .match(
+        /^(addition|algebra|multiplication|inventory|motion|geometry)\/(en|hi|hinglish)\/(foundation|intermediate|advanced|expert)\s+(\d{1,9})\s+(\d{1,9})$/,
+      );
+    if (!match)
+      return {
+        error: "Use skill/language/level followed by correct and total counts.",
+      };
+    const [, topic, language, level, hits, size] = match;
+    const name = [prefix, topic, language, level].join("/");
+    if (seen.has(name))
+      return { error: "Combine duplicate groups into one row." };
+    seen.add(name);
+    if (Number(size) < 1 || Number(hits) > Number(size))
+      return { error: "Check each group's correct and total counts." };
+    slices.push({ name, correct: Number(hits), total: Number(size) });
+    correct += Number(hits);
+    total += Number(size);
+  }
+  if (!total || total > 100000000)
+    return { error: "Enter groups covering 1 to 100 million answers." };
+  return { slices, correct, total };
+}
+
 export function VersionPicker({
   label,
   value,
@@ -142,6 +174,9 @@ export function EvaluationPage() {
   const [runRef, setRunRef] = useState("");
   const [correct, setCorrect] = useState(0);
   const [total, setTotal] = useState(1);
+  const [strategy, setStrategy] = useState("");
+  const [groupText, setGroupText] = useState("");
+  const grouped = strategy ? parseGroups(groupText, strategy) : null;
   const [slice, setSlice] = useState("");
   const [sliceCorrect, setSliceCorrect] = useState(0);
   const [sliceTotal, setSliceTotal] = useState(1);
@@ -388,15 +423,28 @@ export function EvaluationPage() {
             className="panel-body"
             onSubmit={async (event) => {
               event.preventDefault();
+              if (grouped?.error) return;
               const result = await mutate<Evaluation>("/evaluations", {
                 version_id: training,
                 benchmark_id: benchmarkId,
                 model_ref: model,
                 external_run_ref: runRef,
-                result: { name: "overall", correct, total },
-                slices: slice
-                  ? [{ name: slice, correct: sliceCorrect, total: sliceTotal }]
-                  : [],
+                result: {
+                  name: "overall",
+                  correct: grouped?.correct ?? correct,
+                  total: grouped?.total ?? total,
+                },
+                slices:
+                  grouped?.slices ??
+                  (slice
+                    ? [
+                        {
+                          name: slice,
+                          correct: sliceCorrect,
+                          total: sliceTotal,
+                        },
+                      ]
+                    : []),
                 evidence_note: note,
               });
               if (result) {
@@ -462,69 +510,114 @@ export function EvaluationPage() {
                 />
               </label>
             </div>
-            <div className="field-row">
-              <label className="field">
-                <span>Correct answers</span>
-                <input
-                  aria-label="Correct answers"
-                  required
-                  type="number"
-                  min={0}
-                  max={total}
-                  value={correct}
-                  onChange={(event) => setCorrect(Number(event.target.value))}
-                />
-              </label>
-              <label className="field">
-                <span>Total answers</span>
-                <input
-                  aria-label="Total answers"
-                  required
-                  type="number"
-                  min={1}
-                  max={100000000}
-                  value={total}
-                  onChange={(event) => setTotal(Number(event.target.value))}
-                />
-              </label>
-            </div>
             <label className="field">
-              <span>Failure slice name (optional)</span>
-              <input
-                aria-label="Failure slice name (optional)"
-                maxLength={100}
-                value={slice}
-                onChange={(event) => setSlice(event.target.value)}
-              />
+              <span>Practice strategy</span>
+              <select
+                aria-label="Practice strategy"
+                value={strategy}
+                onChange={(e) => setStrategy(e.target.value)}
+              >
+                <option value="">Overall counts and optional slice</option>
+                <option value="practice-balanced">
+                  Balanced across groups
+                </option>
+                <option value="practice">Focus on errors</option>
+              </select>
             </label>
-            {slice && (
-              <div className="field-row">
+            {grouped ? (
+              <label className="field">
+                <span>Student results by group</span>
+                <small>
+                  Paste groups.txt from student_loop.py. Each line gives
+                  skill/language/level, correct answers and total answers. Use
+                  development data only.
+                </small>
+                <textarea
+                  aria-label="Student results by group"
+                  required
+                  rows={5}
+                  maxLength={8192}
+                  placeholder={
+                    "algebra/hi/advanced 4 10\nmotion/en/foundation 7 8"
+                  }
+                  value={groupText}
+                  onChange={(e) => setGroupText(e.target.value)}
+                />
+                <small role="status">
+                  {grouped.error ??
+                    `${grouped.correct} of ${grouped.total} correct · ${grouped.slices?.length} groups`}
+                </small>
+              </label>
+            ) : (
+              <>
+                {" "}
+                <div className="field-row">
+                  <label className="field">
+                    <span>Correct answers</span>
+                    <input
+                      aria-label="Correct answers"
+                      required
+                      type="number"
+                      min={0}
+                      max={total}
+                      value={correct}
+                      onChange={(event) =>
+                        setCorrect(Number(event.target.value))
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Total answers</span>
+                    <input
+                      aria-label="Total answers"
+                      required
+                      type="number"
+                      min={1}
+                      max={100000000}
+                      value={total}
+                      onChange={(event) => setTotal(Number(event.target.value))}
+                    />
+                  </label>
+                </div>
                 <label className="field">
-                  <span>Slice correct</span>
+                  <span>Failure slice name (optional)</span>
                   <input
-                    aria-label="Slice correct"
-                    type="number"
-                    min={0}
-                    max={sliceTotal}
-                    value={sliceCorrect}
-                    onChange={(event) =>
-                      setSliceCorrect(Number(event.target.value))
-                    }
+                    aria-label="Failure slice name (optional)"
+                    maxLength={100}
+                    value={slice}
+                    onChange={(event) => setSlice(event.target.value)}
                   />
                 </label>
-                <label className="field">
-                  <span>Slice total</span>
-                  <input
-                    aria-label="Slice total"
-                    type="number"
-                    min={1}
-                    value={sliceTotal}
-                    onChange={(event) =>
-                      setSliceTotal(Number(event.target.value))
-                    }
-                  />
-                </label>
-              </div>
+                {slice && (
+                  <div className="field-row">
+                    <label className="field">
+                      <span>Slice correct</span>
+                      <input
+                        aria-label="Slice correct"
+                        type="number"
+                        min={0}
+                        max={sliceTotal}
+                        value={sliceCorrect}
+                        onChange={(event) =>
+                          setSliceCorrect(Number(event.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Slice total</span>
+                      <input
+                        aria-label="Slice total"
+                        type="number"
+                        min={1}
+                        value={sliceTotal}
+                        onChange={(event) =>
+                          setSliceTotal(Number(event.target.value))
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+              </>
             )}
             <label className="field">
               <span>Evidence and limitations</span>
@@ -538,7 +631,11 @@ export function EvaluationPage() {
                 placeholder="Where these measured counts came from, and what they cannot prove"
               />
             </label>
-            <Button type="submit" busy={action.busy}>
+            <Button
+              type="submit"
+              busy={action.busy}
+              disabled={!!grouped?.error}
+            >
               Import results
             </Button>
           </form>
@@ -719,6 +816,16 @@ export function EvaluationPage() {
                 <summary>
                   <Status value={item.status} /> {shortId(item.id)}
                 </summary>
+                {item.status === "APPROVED" &&
+                  Number(item.proposal.suggested_sample_count) > 0 &&
+                  item.proposal.practice_counts != null && (
+                    <p>
+                      <Link className="text-link" href="/generation">
+                        Open verified generation
+                      </Link>{" "}
+                      and select curriculum {item.id.slice(-6)}.
+                    </p>
+                  )}
                 <Code value={item.proposal} />
                 {item.status === "DRAFT" && (
                   <div className="studio-actions">
