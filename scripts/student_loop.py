@@ -32,10 +32,10 @@ def question(item):
     return paraphrase({"tags": [task.topic, item.language, item.difficulty], "operands": operands})["prompt"]
 
 
-def request(item, model):
+def request(item, model, prompt=question):
     body = {
         "model": model,
-        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question(item)}],
+        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt(item)}],
         "max_tokens": 96,
         "temperature": 0,
     }
@@ -53,8 +53,8 @@ def counts(outcomes):
     return [groups[k] for k in sorted(groups)]
 
 
-def score(items, model, paths):
-    pending = {request(item, model)["custom_id"]: item for item in items}
+def score(items, model, paths, *, prompt=question, paired=False):
+    pending = {request(item, model, prompt)["custom_id"]: item for item in items}
     if len(pending) != len(items):
         raise ValueError("Repeated validation prompt")
     outcomes = []
@@ -94,6 +94,7 @@ def score(items, model, paths):
         "total": len(outcomes),
         "slices": counts(outcomes),
         "usage": usage,
+        **({"outcomes": {item.key: ok for item, ok in outcomes}} if paired else {}),
     }
 
 
