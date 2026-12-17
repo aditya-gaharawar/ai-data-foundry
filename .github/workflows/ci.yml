@@ -13,6 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash -n scripts/release.sh
+      - name: Validate both hosted Compose configurations
+        run: |
+          for environment in staging production; do
+            APP_ENV="$environment" RELEASE_SHA="$GITHUB_SHA" FOUNDRY_ENV_FILE=/dev/null \
+              docker compose --env-file /dev/null -f infra/compose.hosted.yml config --quiet
+          done
       - run: APP_ENV=staging FOUNDRY_ENV_FILE=/dev/null bash scripts/release.sh build
       - name: Verify hosted commands load inside the release image
         run: |
@@ -95,6 +101,7 @@ jobs:
         run: |
           make dev > /tmp/foundry-dev.log 2>&1 &
           uv run python scripts/wait_ready.py
+      - run: uv run python scripts/validate_release.py
       - run: make lint
       - run: make test
       - run: make test-load

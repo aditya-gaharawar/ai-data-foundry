@@ -175,3 +175,76 @@ def test_paired_trial_shuffled_shards(tmp_path, trials):
         trials.compare("base", "candidate", before, after[:1])
     with pytest.raises(ValueError, match="distinct"):
         trials.compare("base", "base", before, before)
+
+
+def test_paired_interval_preserves_problem_clusters(trials):
+    assert trials.paired_interval({"a": [1, 1, 1], "b": [1]}) == [100, 100]
+    assert trials.paired_interval({"a": [1, 1, 1], "b": [-1, -1, -1]}) == [-100, 100]
+
+
+def test_gpu_command_is_local_and_bounded(trials, tmp_path):
+    from gpu_serve import command
+
+    with pytest.raises(ValueError):
+        command(tmp_path, "rev", 1, 32, 4096, 8000)
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "weights.safetensors").touch()
+    args = command(tmp_path, "rev", 2, 32, 4096, 8000)
+    assert args[args.index("--host") + 1] == "127.0.0.1"
+    assert "--enable-chunked-prefill" in args and "--trust-remote-code" not in args
+    assert args[args.index("--tensor-parallel-size") + 1] == "2"
+    for params in [(0, 32, 4096, 8000), (2, 999, 4096, 8000), (2, 32, 0, 8000)]:
+        with pytest.raises(ValueError):
+            command(tmp_path, "rev", *params)
+
+
+def test_external_recognition_excludes_unsupported_equations(trials, tmp_path):
+    from benchmark_svamp import benchmark, examples, measure
+
+    rows = [
+        {"Body": "Inventory.", "Question": q, "Equation": eq}
+        for q, eq in [
+            ("sum", "( 2.0 + 3.0 )"),
+            ("product", "( 2.0 * 7.0 )"),
+            ("remaining", "( 8.0 - 2.0 )"),
+            ("ratio", "( 8.0 / 2.0 )"),
+            ("multi", "( ( 2.0 + 3.0 ) * 7.0 )"),
+        ]
+    ]
+    test = list(examples(rows))
+    assert [label for _, label, _ in test] == ["addition", "multiplication", "inventory"]
+    assert test[-1][2] == [2, 8]
+    assert measure(test, 17)["train_size"] > 0
+    path = tmp_path / "svamp"
+    path.write_text(json.dumps(rows))
+    with pytest.raises(ValueError, match="revision"):
+        benchmark(path)
+
+
+def test_vllm_histogram_aggregation_and_reset(trials):
+    import httpx
+
+    async def sample(model):
+        raw = """
+vllm:iteration_tokens_total_count{engine="0",model_name="base"} 4.0
+vllm:iteration_tokens_total_sum{engine="0",model_name="base"} 24.0
+vllm:iteration_tokens_total_sum{model_name="base",engine="1"} 8.0
+vllm:iteration_tokens_total_count{model_name="base",engine="1"} 2.0
+vllm:iteration_tokens_total_sum{model_name="unrelated"} 1800
+"""
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, text=raw))
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            return await trials.engine_counters(client, model)
+
+    start = {"count": 2, "sum": 8}
+    end = asyncio.run(sample("base"))
+    assert trials.engine_delta(start, end) == {
+        "iterations": 4,
+        "scheduled_tokens": 24,
+        "tokens_per_iteration": 6,
+    }
+    assert trials.engine_delta(start, start)["tokens_per_iteration"] is None
+    with pytest.raises(ValueError, match="restart"):
+        trials.engine_delta(end, start)
+    with pytest.raises(ValueError, match="Missing"):
+        asyncio.run(sample("missing"))
