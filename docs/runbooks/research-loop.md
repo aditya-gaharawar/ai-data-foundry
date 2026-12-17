@@ -53,3 +53,27 @@ uv run python scripts/research_loop.py compare campaign.json round1.json \
 4. `compare` evaluates baseline and candidate on identical holdout prompts and reports gains, regressions and slice counts. It recommends review for a next round only with net gains, no slice regression, a remaining round and available budgets. This is a decision rule, not statistical significance. It never promotes models automatically. When reviewing a campaign, include uncertainty across distinct problem templates and a final untouched release benchmark.
 
 For round 2, add `--round 2 --prior round1.json "$REVIEWED_RESULT_SHA"` to each command, using the hash printed by `compare`; for later rounds pass every approved result in order. The campaign and receipt chain must match exactly. Generation caps newly produced identities across rounds. Evaluation-token accounting applies to **imported** runs and is not a provider-side billing cap. Before dispatching any job, set real limits in the authorized runner and provider account; do not treat offline checks as payment authorization. File hashes and the receipt chain are integrity checks, not signatures or access control. Run from a private directory controlled by the reviewer.
+
+## Matched-budget trials
+
+To measure whether targeted practice beats extra practice alone, add a campaign-level `matched_training` object and a distinct `control` model to each round. The baseline remains unchanged. Train the targeted and balanced arms separately from the **same** baseline weights and common training data. The balanced control spreads practice across the observed diagnostic slices; it does not use their error rates as weights. Both arms receive the same number of verified new training identities, with no overlap. Campaign row caps count both arms.
+
+```json
+{
+  "minimum_holdout": 200,
+  "matched_training": {
+    "seed": 19,
+    "steps": 100,
+    "tokens": 25000,
+    "recipe_sha256": "<hash of frozen trainer configuration>",
+    "common_data_sha256": "<hash of the identical non-practice training data>"
+  }
+}
+```
+
+Add `"control": {"id": "reserved-balanced-revision"}` to each round. A matched trial defaults to at least 20 holdout items; increase the minimum for any substantive evaluation. This floor is not a statistical confidence guarantee.
+
+- `prepare` emits `control.jsonl` using the same sealed test prompts as the other two models.
+- `generate` emits `targeted/`, `balanced/`, and a machine-readable `training-contract.json` for the approved external runner. Neither model is trained by Quassar's CLI.
+- Record two receipts in one private JSON object with keys `targeted` and `balanced`. Each receipt includes all five `matched_training` fields, `base_weights_sha256`, `model_weights_sha256`, and `practice_sha256` from the actual job and dataset. Import these with `compare --control balanced-results.jsonl --control-weights "$CONTROL_SHA" --training-receipts receipts.json`, in addition to the existing flags. The checks require matching checkpoint, recipe, common data, steps, tokens and seed. The receipts are operator attestations, not cryptographic proof that a trainer ran.
+- A targeted candidate must beat both the unchanged baseline and the balanced control, without a regression in a tracked slice, to be eligible for another review. Ties stop. Approval and promotion remain manual, and expenses must still be enforced by the external runner. Repeat with multiple paired training seeds and a fresh release benchmark before making a model quality claim.

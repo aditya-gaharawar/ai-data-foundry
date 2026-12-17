@@ -391,3 +391,10 @@ python scripts/benchmark_practice.py produced identical reports twice. Across fi
 - Campaign budgets bound generated identities and imported evaluation tokens across rounds. A reviewed result is required to advance, and a regression stops the loop for review.
 - Verification: Ruff and `git diff --check` passed; `make test` passed (132 passed, 57 deselected). The CLI fixture exercises all four commands with synthetic response envelopes. Additional tests cover approval, holdout overlap and checksums, budget exhaustion and regression.
 - No database/browser verification, live training, inference call, paid job, or deployment was performed for this CLI change. Candidate weight provenance and any causal improvement claim require independent evidence from the actual training and evaluation runs.
+
+### Matched-budget research trials
+
+- Added opt-in balanced control bundles and a runner handoff contract. Imported receipts must match baseline weights, frozen recipe, common data, seed, steps, tokens and the verified practice pack for each arm.
+- The comparator now checks targeted gains against both the baseline and the balanced control. Ties, regression, budget exhaustion and missing evidence cannot advance the campaign. Both arms count against data and evaluation budgets.
+- Fixed next-round preparation to use the promoted model digest from the approved result when the campaign reserved only the next baseline ID.
+- Ruff, `git diff --check`, and `make test` passed (133 passed, 57 deselected). Fixture coverage includes unequal receipt rejection, equal pack sizes, control ties, disjoint data and next-round budget/weight continuity. No paid jobs, deployments, or claims of measured model gains.
