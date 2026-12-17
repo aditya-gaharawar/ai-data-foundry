@@ -196,3 +196,26 @@ def test_gpu_command_is_local_and_bounded(trials, tmp_path):
     for params in [(0, 32, 4096, 8000), (2, 999, 4096, 8000), (2, 32, 0, 8000)]:
         with pytest.raises(ValueError):
             command(tmp_path, "rev", *params)
+
+
+def test_external_recognition_excludes_unsupported_equations(trials, tmp_path):
+    from benchmark_svamp import benchmark, examples, measure
+
+    rows = [
+        {"Body": "Inventory.", "Question": q, "Equation": eq}
+        for q, eq in [
+            ("sum", "( 2.0 + 3.0 )"),
+            ("product", "( 2.0 * 7.0 )"),
+            ("remaining", "( 8.0 - 2.0 )"),
+            ("ratio", "( 8.0 / 2.0 )"),
+            ("multi", "( ( 2.0 + 3.0 ) * 7.0 )"),
+        ]
+    ]
+    test = list(examples(rows))
+    assert [label for _, label, _ in test] == ["addition", "multiplication", "inventory"]
+    assert test[-1][2] == [2, 8]
+    assert measure(test, 17)["train_size"] > 0
+    path = tmp_path / "svamp"
+    path.write_text(json.dumps(rows))
+    with pytest.raises(ValueError, match="revision"):
+        benchmark(path)
