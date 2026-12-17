@@ -8,6 +8,8 @@ import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .manipulation import sort_objects
+
 
 def reach(seed: int):
     """Planar arm with two unit links, damped joint dynamics and a PD controller."""
@@ -102,7 +104,7 @@ def vortex(seed: int):
     }
 
 
-ENGINES = {"reach": reach, "vortex": vortex}
+ENGINES = {"reach": reach, "vortex": vortex, "sort": sort_objects}
 
 
 def generate_shard(engine, output, seed, count, workers, rank):

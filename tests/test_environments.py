@@ -43,3 +43,31 @@ def test_distributed_shards_reproduce_serial_run(tmp_path):
         generate_shard("reach", serial, 75, 3, 1, 0)
     with pytest.raises(ValueError):
         generate_shard("reach", serial, 75, 3, 1, 1)
+
+
+def test_multi_object_manipulation():
+    from foundry.manipulation import CLEARANCE, check_contacts, joints, sort_objects, tip
+
+    for seed in range(12):
+        episode = sort_objects(seed)
+        assert episode == sort_objects(seed)
+        steps = episode["steps"]
+        assert steps[0]["objects"] == episode["initial"]
+        assert episode["reward"] == 1
+        assert [s["action"] for s in steps if s["action"] != "move"] == ["start"] + ["grasp", "release"] * 3
+        for name, goal in episode["goals"].items():
+            assert math.dist(steps[-1]["objects"][name], goal) < 1e-8
+        for prev, step in zip(steps[:-1], steps[1:], strict=True):
+            assert tip(step["joints"]) == step["tip"]
+            check_contacts(step["objects"])
+            if math.dist(step["tip"][:2], prev["tip"][:2]) > 1e-8:
+                assert step["tip"][2] == pytest.approx(CLEARANCE)
+            for name, point in step["objects"].items():
+                if step["held"] == name:
+                    assert math.dist(point, step["tip"]) < 1e-8
+                else:
+                    assert point == prev["objects"][name]
+    with pytest.raises(ValueError, match="collision"):
+        check_contacts({"a": [1, 1, 0], "b": [1, 1, 0]})
+    with pytest.raises(ValueError, match="Unreachable"):
+        joints([3, 0, 0])
