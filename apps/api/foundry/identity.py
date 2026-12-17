@@ -38,6 +38,10 @@ def patterns():
 RULES = list(patterns())
 
 
+def task_key(task: Task) -> str:
+    return hashlib.sha256(repr(task.identity()).encode()).hexdigest()
+
+
 def prompt_key(payload):
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
@@ -48,6 +52,5 @@ def prompt_key(payload):
         for topic, rule in RULES:
             if match := rule.fullmatch(normalized):
                 a, b = int(match["a"]), int(match["b"])
-                identity = Task(topic, a, b, int(match["c"]) if topic == "algebra" else None).identity()
-                break
+                return task_key(Task(topic, a, b, int(match["c"]) if topic == "algebra" else None))
     return hashlib.sha256(repr(identity).encode()).hexdigest()

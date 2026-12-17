@@ -2,7 +2,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const password = readFileSync(".env", "utf8")
   .split("\n")
@@ -847,6 +849,32 @@ test("Verified generation publishes exact quotas and reports coverage", async ({
     "value",
     "2",
   );
+  await page.getByText("Prepare student training data", { exact: true }).click();
+  const panel = page.getByLabel("Run results");
+  await panel.getByLabel(/Add English/).check();
+  const command = await panel.locator("code").innerText();
+  expect(command).toContain("baseline student-data");
+  expect(command).toContain("--parallel-languages");
+  const hash = command.match(/--sha256 ([a-f0-9]{64})/)?.[1];
+  if (!hash) throw new Error("No source checksum");
+  const dir = mkdtempSync(join(tmpdir(), "quassar-"));
+  const pending = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "Download verified source" }).click();
+  const file = await pending;
+  expect(command).toContain("--source " + file.suggestedFilename());
+  const input = join(dir, "source.jsonl");
+  await file.saveAs(input);
+  const output = join(dir, "student-data");
+  execFileSync(".venv/bin/python", [
+    "scripts/distill.py", "baseline", output, "--parallel-languages",
+    "--source", input, "--sha256", hash,
+  ]);
+  const manifest = JSON.parse(readFileSync(join(output, "manifest.json"), "utf8"));
+  expect(manifest.files["audit.jsonl"].count + (manifest.excluded.benchmark ?? 0)).toBe(12);
+  expect(manifest.files["train.jsonl"].count).toBeGreaterThan(0);
+  expect(manifest.files["additional-1.jsonl"].count).toBe(manifest.files["train.jsonl"].count);
+  await panel.getByLabel("Training method").selectOption("teacher");
+  await expect(panel.locator("code")).toContainText("plan teacher-plan --grant grant.json");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
     await page.evaluate(
@@ -854,4 +882,5 @@ test("Verified generation publishes exact quotas and reports coverage", async ({
     ),
   ).toBe(true);
   await screenshot(page, "verified-generation-mobile");
+  await panel.locator("details").screenshot({ path: `${evidence}/distillation-mobile.png` });
 });

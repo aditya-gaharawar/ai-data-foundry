@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import type { Dataset, Page, Recipe, Run, Quality } from "@/lib/api";
+import type { Dataset, Page, Recipe, Run, Quality, Version } from "@/lib/api";
+import { saveExport } from "@/lib/api";
 import { useResource, useWorkspace } from "./context";
-import { Button, ErrorNotice, Loading, PageHeader, useAction } from "./ui";
+import { Button, Code, ErrorNotice, Loading, PageHeader, useAction } from "./ui";
 
 type Weights = Record<string, number>;
 type Proposal = {
@@ -79,6 +80,72 @@ function Mix({
     </fieldset>
   );
 }
+function TrainingExport({ version }: { version: Version }) {
+  const { call, organization } = useWorkspace();
+  const action = useAction();
+  const [teacher, setTeacher] = useState(false);
+  const [parallel, setParallel] = useState(false);
+  const hash = version.manifest.data_artifact.sha256;
+  if (!/^[a-zA-Z0-9_-]+$/.test(version.id) || !/^[a-f0-9]{64}$/.test(hash))
+    return <p role="alert">Missing a valid version ID or export checksum.</p>;
+  const command = [
+    "uv run python scripts/distill.py",
+    teacher ? "plan teacher-plan --grant grant.json" : "baseline student-data",
+    "--source " + version.id + ".jsonl",
+    "--sha256 " + hash,
+    ...(parallel ? ["--parallel-languages"] : []),
+  ].join(" ");
+
+  return (
+    <details>
+      <summary>Prepare student training data</summary>
+      <div className="gen-controls">
+        <p>
+          Download the verified source and run the command from the repository
+          root. Validation and test questions stay out of teacher requests.
+        </p>
+        <label className="field">
+          Training method
+          <select
+            value={teacher ? "teacher" : "baseline"}
+            onChange={(event) => setTeacher(event.target.value === "teacher")}
+          >
+            <option value="baseline">Verified equations · no model</option>
+            <option value="teacher">Teacher distillation · offline plan</option>
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={parallel}
+            onChange={(event) => setParallel(event.target.checked)}
+          />{" "}
+          Add English, Hindi and Hinglish versions of each training problem
+        </label>
+        {teacher && (
+          <small>
+            Configure grant.json for an approved OpenAI-compatible server or
+            a saved batch. Planning makes no model calls. See the distillation
+            guide in docs/runbooks before approving a run.
+          </small>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          busy={action.busy}
+          onClick={() =>
+            action.perform(() => saveExport(call, version.id, organization.id))
+          }
+        >
+          Download verified source
+        </Button>
+        <ErrorNotice error={action.error} />
+        <Code value={command} />
+      </div>
+    </details>
+  );
+}
+
 function Outcome({ id }: { id: string }) {
   const run = useResource<Result>(
     "/runs/" + id,
@@ -131,6 +198,7 @@ function Outcome({ id }: { id: string }) {
           ))}
         </>
       )}
+      {data.version && report && <TrainingExport version={data.version} />}
       {data.version && (
         <Link className="text-link" href={"/datasets/" + data.dataset_id}>
           Inspect dataset and export
