@@ -826,3 +826,105 @@ def test_ledger_and_signed_readiness_are_persisted(local_client):
     assert readiness["report"]["production_release"] == "BLOCKED_EXTERNAL"
     assert len(readiness["report"]["operator_signature"]) == 64
     assert client.get("/v1/operations/readiness").json()["items"][0]["id"] == readiness["id"]
+
+
+@pytest.mark.integration
+def test_approved_practice_requires_exact_groups(local_client, owners, versions_pair):
+    client = local_client
+    data, version, _, _ = versions_pair[0]
+    held, frozen, _, _ = build(
+        client, "generate", holdout_config(3, "expert"), count=3, name="Practice development benchmark"
+    )
+    post(
+        client,
+        f"/governance/datasets/{held['id']}",
+        {
+            "expected_revision": 1,
+            "action": "protect_holdout",
+            "note": "Independent synthetic development counts only.",
+        },
+        expected=200,
+    )
+    benchmark = post(
+        client,
+        "/benchmarks",
+        {
+            "name": "Practice groups",
+            "version_id": frozen["id"],
+            "external_ref": "fixture:" + uuid.uuid4().hex,
+            "source_kind": "synthetic_fixture",
+            "independent_of_training": True,
+        },
+    )
+    evidence = {
+        "version_id": version["id"],
+        "benchmark_id": benchmark["id"],
+        "model_ref": "fixture",
+        "external_run_ref": "fixture:" + uuid.uuid4().hex,
+        "result": {"name": "overall", "correct": 5, "total": 20},
+        "slices": [
+            {"name": "practice/algebra/hi/advanced", "correct": 0, "total": 10},
+            {"name": "practice/motion/en/foundation", "correct": 5, "total": 10},
+        ],
+        "evidence_note": "Synthetic group totals for protocol verification.",
+    }
+    error = post(
+        client,
+        "/evaluations",
+        {**evidence, "result": {"name": "overall", "correct": 4, "total": 20}},
+        expected=422,
+    )
+    assert error["code"] == "INVALID_PRACTICE_GROUPS"
+    evaluation = post(client, "/evaluations", evidence)
+    draft = post(
+        client,
+        "/feedback",
+        {"evaluation_id": evaluation["id"], "maximum_new_samples": 100, "maximum_internal_budget_usd": 0.012},
+    )
+    proposal = draft["proposal"]
+    assert proposal["practice_counts"] == {"algebra/hi/advanced": 8, "motion/en/foundation": 4}
+    post(
+        owners[1],
+        f"/feedback/{draft['id']}/decision",
+        {"decision": "approve", "note": "unauthorized"},
+        expected=404,
+    )
+
+    def recipe(**overrides):
+        spec = definition(12, 681)
+        config = spec["nodes"][0]["config"]
+        config.update(
+            engine="verified.text@1",
+            feedback_id=draft["id"],
+            curriculum={
+                "topics": proposal["topic_weights"],
+                "languages": proposal["language_weights"],
+                "difficulty": proposal["difficulty_weights"],
+                "wording": "varied",
+                **overrides,
+            },
+        )
+        return post(client, "/recipes", {"project_id": data["project_id"], "definition": spec})
+
+    good = recipe()
+    assert client.post(f"/v1/recipes/{good['id']}/estimate").status_code == 409
+    post(
+        client,
+        f"/feedback/{draft['id']}/decision",
+        {"decision": "approve", "note": "Reviewed fixed groups."},
+        expected=200,
+    )
+    bad = recipe(languages={"en": 1})
+    assert client.post(f"/v1/recipes/{bad['id']}/estimate").json()["code"] == "FEEDBACK_LIMIT"
+    run = post(
+        client,
+        "/runs",
+        {"dataset_id": data["id"], "recipe_revision_id": good["revision"]["id"], "max_budget_usd": 1},
+        expected=202,
+    )
+    outcome = wait(client, run["id"])
+    assert outcome["status"] == "SUCCEEDED", outcome.get("error")
+    assert (
+        outcome["version"]["manifest"]["quality"]["curriculum"]["practice_counts"]
+        == proposal["practice_counts"]
+    )

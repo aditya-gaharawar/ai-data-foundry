@@ -2,17 +2,20 @@
 
 import math
 from collections import Counter
+from decimal import Decimal
 
 from fastapi import Query, Request
 from pydantic import Field, model_validator
 from sqlalchemy import func, select, text
 
+from .config import settings
 from .curriculum import recommend
 from .db import uid
 from .errors import Problem
 from .identity import prompt_key
 from .models import Benchmark, Dataset, Evaluation, Feedback, SearchEntry, Version
 from .policies import visible_condition
+from .practice import practice_plan
 from .recipes import parse_jsonl
 from .schemas import Strict
 from .security import canonical, digest
@@ -372,6 +375,10 @@ def register(app):
             "evidence_status": "imported_user_attestation",
             "limitations": "Imported counts are not independently executed; a synthetic fixture is not evidence of real model gains. Wilson intervals assume binomial observations.",
         }
+        try:
+            practice_plan(metrics["slices"], metrics["correct"], metrics["total"], 0)
+        except ValueError as exc:
+            raise Problem(422, "INVALID_PRACTICE_GROUPS", str(exc)) from exc
         artifact = put_immutable(p.organization_id, canonical(body.model_dump()), "application/json")
         record = Evaluation(
             id=uid("eval"),
@@ -436,6 +443,14 @@ def register(app):
             "dispatch": "manual-only; no job is launched",
             "limitations": "Recommendations follow imported failure counts; improvement must be measured on independent fixed benchmarks.",
         }
+        budget = int(Decimal(str(body.maximum_internal_budget_usd)) * 1_000_000)
+        limit = min(body.maximum_new_samples, budget // max(1, settings().local_rate_micro_usd))
+        try:
+            proposal.update(
+                practice_plan(slices, evaluation.metrics["correct"], evaluation.metrics["total"], limit)
+            )
+        except ValueError as exc:
+            raise Problem(422, "INVALID_PRACTICE_GROUPS", str(exc)) from exc
         record = Feedback(
             id=uid("fbk"), organization_id=p.organization_id, evaluation_id=evaluation.id, proposal=proposal
         )
