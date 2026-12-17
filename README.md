@@ -207,7 +207,17 @@ bash scripts/release.sh migrate
 # Once only on a new, empty environment, in an interactive terminal
 bash scripts/release.sh owner
 bash scripts/release.sh start
+export FOUNDRY_HTTPS_ORIGIN=https://foundry.example.org
+bash scripts/release.sh validate
 ```
+
+Use the exact configured HTTPS origin and Python 3 on the host. Validation is
+read-only. It checks the running API, worker and web image IDs against the
+local release tags, migration heads, bucket versioning, dependency status,
+worker heartbeats and the configured environment. Both loopback and the HTTPS
+proxy must return healthy, uncached responses and reject anonymous dataset
+access. Retain the output with the release SHA. These checks still require
+the authenticated release rehearsal below.
 
 The owner command reads a password without echoing it. The start command requires
 healthy services and probes the API through the web proxy. Verify HTTPS, cookie
@@ -255,7 +265,11 @@ Escalate any required data restore for explicit approval.
 - Authenticated, tenant-bound signed export grants.
 - Local demo users or operator-provisioned password accounts and scoped API keys.
 - RustFS provides tested S3 storage because MinIO registries were unavailable.
-- Real CPU model and Blender operators; external image providers, GPU/Isaac,
+- The [operator guide](docs/runbooks/generation.md) covers multi-object sorting,
+  isolated vLLM evaluation, permissioned Together trials and independent SVAMP
+  measurements. GPU and paid experiments require separate infrastructure and
+  authorization. Tenant execution stays disabled for those integrations.
+- Real CPU model and Blender operators; external image providers, Isaac,
   Kubernetes/Kueue, Slurm, SSO and enterprise invoicing remain blocked.
 - Native PII patterns, exact holdout hashes and artifact erasure have explicit
   limits; full safety/compliance or scientific model-quality claims are not made.
@@ -263,7 +277,7 @@ Escalate any required data restore for explicit approval.
   independent pentest, production SLA and deployment are unverified.
 - The optional model runtime pins DiskCache 5.6.4 and refuses configured caches.
   The security scan fails on any reported Python or npm advisory.
-- No paid calls, external compute provisioning or production deployment.
+- No automatic paid calls, external compute provisioning or production deployment.
 
 See `docs/decisions/`, `docs/runbooks/local-operations.md` and the handoff phase
 files for implementation decisions and remaining release gates.

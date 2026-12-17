@@ -356,3 +356,13 @@ PR run 49837899311 passed while the push run 49837881587 failed on Playwright fi
 Baseline 7be4f66 passed GitHub Actions runs 49844980162 and 49844960297. Added opt-in worker checkpoints, atomic JSONL publication and a compare command for complete result sets. No new public route or production configuration. See docs/runbooks/generation.md for usage and storage boundaries.
 
 Ruff formatting and lint on scripts/model_trials.py and tests/test_trials.py exited 0. PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_{generation,training,trials,environments}.py exited 0 with 28 passed. Protocol fixtures demonstrated interrupted recovery, tamper detection and order-independent comparison. No new external inference, paid training or GPU evaluation ran. See the head CI run for full service verification.
+
+## Quassar operator experiments and release checks · 2026-12-17
+
+Compared all four original branches. The console fix matched main. Generation Studio included all 21 hardening commits plus 32 more. Merged the combined work through PR #2 and verified the tree at f4def1e. This follow-up keeps billable tools outside the tenant API. No public contract or UI changes.
+
+Local commands exited 0 with PYTHONPATH=apps/api set for Python. Ruff check and format --check passed on the changed Python files. bash -n scripts/release.sh passed. python -m pytest --noconftest -q tests/test_{trials,environments,training,generation,managed_trials,release_probes}.py passed 39 tests. python -m foundry.environments sort with --count 100 wrote 24,717 sampled states, 100/100 final placements successful at seed 42 onwards. Both managed trial planning commands completed offline. Provider fixtures exercise protocol and failure handling only.
+
+python scripts/benchmark_svamp.py /tmp/SVAMP.json measured mean balanced operation accuracy of 35.33% classic and 41.41% varied across five seeds on the pinned 617-item subset. Raw accuracy was 28.75% and 31.15%, below the 65.48% always-subtract baseline. This weak transfer result supports further curriculum work. No LLM quality claim follows.
+
+See docs/runbooks/generation.md and README.md for reproduction. Check the branch workflow for hosted image builds and local-stack verification. This workspace lacks Docker, a GPU and provisioned hosted targets. No live paid request, managed training, GPU benchmark, physical robot trial, staging or production deployment ran. Before promotion, validate the approved release on each host and retain authenticated workflow evidence.

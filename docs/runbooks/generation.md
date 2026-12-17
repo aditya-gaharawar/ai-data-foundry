@@ -148,3 +148,54 @@ uv run python scripts/model_trials.py compare \
 ```
 
 The comparison requires complete question coverage once per model. It reports the candidate accuracy change in percentage points, token totals and paired counts by skill and language. Changed questions are identified by a model-independent digest. Gains and regressions can cancel out in the overall mean, so review both. Run separate trials for different seeds and record each checkpoint digest alongside the results.
+
+## Multi-object manipulation
+
+```sh
+uv run python -m foundry.environments sort sort.jsonl --count 100 --seed 42
+```
+
+Each arm.sort@1 episode contains a seeded layout, three goals and a joint-space trace with the gripper position, held object and all object positions. Two unit links and a vertical axis move one object at a time. Horizontal travel stays at clearance. Object centers must remain at least two radii apart at each sample. Reachability, pickup and placement errors abort the shard. Attachment is idealized. This kinematic model omits forces, friction, link collisions, continuous contact and hardware safety.
+
+## GPU evaluation
+
+Use a dedicated, isolated NVIDIA host with an operator-installed [vLLM server](https://docs.vllm.ai/en/stable/cli/serve/), approved local safetensors with a matching tokenizer and chat template, and a model compatible with the chosen tensor parallel degree. Set FOUNDRY_INFERENCE_TOKEN to a random secret of at least 32 characters in the server and worker environments. Keep other users off the host. Loopback and API tokens alone cannot isolate an untrusted process on the same machine.
+
+```sh
+python scripts/gpu_serve.py /models/approved --revision "$BASE_REVISION" --gpus 2 --sequences 32 --tokens 4096
+# In a second shell on the same machine
+uv run python scripts/model_trials.py worker baseline.jsonl --model "$BASE_REVISION" --concurrency 16
+```
+
+The launcher selects tensor parallelism within one host, disables hub downloads and delegates continuous token scheduling and chunked prefill to vLLM. The token budget limits each scheduler iteration. Tune it against available KV cache. Use separate hosts and the worker ranks described above for independent replicas. Record the server version, hardware, model hash and scheduler metrics. Compare the same workload at concurrency 1 and 16 with fresh paths and warm weights. The report shows new completion tokens per wall second and p95 request latency, excluding reused responses from token and latency counts. These client measurements cannot prove scheduler behavior or GPU utilization.
+
+## Managed experiments
+
+The separate scripts/managed_trials.py operator CLI supports [Together](https://docs.together.ai/) chat evaluation on the 54 built-in synthetic questions and one-epoch supervised LoRA training on an existing approved provider file. There is no upload command. Keep tenant data and secrets out of these runs. Confirm the provider account, exact model availability, license, training rights, file contents and rates before authorizing any transfer. Do not put provider credentials into the web app or tenant workers.
+
+These commands only print plans and their SHA-256 digests. Rates are USD per million input and output tokens respectively. A dollar is 1,000,000 microdollars.
+
+```sh
+uv run python scripts/managed_trials.py infer --model "$BASE_REVISION" --budget-microusd "$LIMIT" --rates "$INPUT_RATE" "$OUTPUT_RATE"
+uv run python scripts/managed_trials.py train --model "$BASE_REVISION" --budget-microusd "$LIMIT" --file-id "$APPROVED_FILE_ID"
+```
+
+After separate spending and data approval, use a restricted TOGETHER_API_KEY, set FOUNDRY_ALLOW_TOGETHER=true in the operator environment and repeat the exact command with `--approve "$REVIEWED_DIGEST" --ledger /private/trials`. Use one persistent directory with mode 0700 and hard-link support. Keep the ledger private and outside the checkout. An identical digest is single-use in that directory. The digest binds the operation and budget. Account permissions and approval enforcement belong to the operator. Changing the ledger, account or plan defeats local duplicate protection.
+
+The training quote must be available, permitted and within budget. Inference reserves one token per UTF-8 byte plus 256 template tokens and 16 output tokens per request. Each response records actual token usage priced at the approved rates, rounded up per request. An unexpected overrun stops subsequent requests. These reservations are estimates per plan. Apply independent provider-side limits before use. No automated retries occur. On interruption keep the reservation, check the provider account and reconcile outstanding charges before authorizing further work.
+
+```sh
+uv run python scripts/managed_trials.py status "/private/trials/$TRAIN_DIGEST"
+uv run python scripts/managed_trials.py reconcile "/private/trials/$TRAIN_DIGEST" --job-id "$JOB_ID" --invoice-microusd "$FINAL_INVOICE_AMOUNT"
+```
+
+Status shows the raw provider price field. Use the final invoice in microdollars for the one-time offline reconciliation. A positive variance exits nonzero after recording the amount. Compare completed inference results.jsonl files with the earlier compare command. The paired 95% percentile interval resamples 2,000 times using whole problem groups so translations stay together. It describes test-set sampling uncertainty for those checkpoints. Repeat training separately to assess seed variation.
+
+## Independent operation recognition
+
+```sh
+curl -fL https://raw.githubusercontent.com/arkilpatel/SVAMP/78e727689e1c1bebfc4be39c446898e8e10b0518/SVAMP.json -o /tmp/SVAMP.json
+uv run python scripts/benchmark_svamp.py /tmp/SVAMP.json
+```
+
+The [SVAMP snapshot](https://github.com/arkilpatel/SVAMP/tree/78e727689e1c1bebfc4be39c446898e8e10b0518) is checksum-pinned. Keep its MIT license with any redistributed data. The script selects 617 single-operation integer problems from 1,000, covering addition, multiplication and subtraction. It maps subtraction to inventory. The existing word-frequency classifier sees only the English question and context. Gold equations define evaluation labels and exclude matching operand pairs from both curricula. Five fixed seeds compare equal sets of generated tasks. Balanced accuracy averages recall across the three operations. Inspect both raw and balanced accuracy against the majority baseline. This diagnostic cannot measure LLM reasoning, fine-tuning benefit or the full SVAMP benchmark.
