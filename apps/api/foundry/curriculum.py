@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .practice_templates import PRACTICE_BANKS
 from .trajectories import execute, replay
 from .verification import Language, Task, Topic, assess
 
@@ -167,11 +168,10 @@ BANKS = (TEMPLATES, VARIANTS, DIRECT, STORIES)
 
 def render(task, language, variant=0):
     a, b = task.a, task.b
-    if type(variant) is not int or not 0 <= variant < len(BANKS):
+    if type(variant) is not int or (not 0 <= variant < len(BANKS) and variant not in PRACTICE_BANKS):
         raise ValueError("Unknown template")
-    return BANKS[variant][task.topic][("en", "hi", "hinglish").index(language)].format(
-        a=a, b=b, c=task.constant
-    )
+    bank = PRACTICE_BANKS[variant] if variant in PRACTICE_BANKS else BANKS[variant]
+    return bank[task.topic][("en", "hi", "hinglish").index(language)].format(a=a, b=b, c=task.constant)
 
 
 def solve(task):
