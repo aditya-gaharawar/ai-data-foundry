@@ -164,10 +164,10 @@ Use a dedicated, isolated NVIDIA host with an operator-installed [vLLM server](h
 ```sh
 python scripts/gpu_serve.py /models/approved --revision "$BASE_REVISION" --gpus 2 --sequences 32 --tokens 4096
 # In a second shell on the same machine
-uv run python scripts/model_trials.py worker baseline.jsonl --model "$BASE_REVISION" --concurrency 16
+uv run python scripts/model_trials.py worker baseline.jsonl --model "$BASE_REVISION" --rank 0 --concurrency 16 --vllm-metrics
 ```
 
-The launcher selects tensor parallelism within one host, disables hub downloads and delegates continuous token scheduling and chunked prefill to vLLM. The token budget limits each scheduler iteration. Tune it against available KV cache. Use separate hosts and the worker ranks described above for independent replicas. Record the server version, hardware, model hash and scheduler metrics. Compare the same workload at concurrency 1 and 16 with fresh paths and warm weights. The report shows new completion tokens per wall second and p95 request latency, excluding reused responses from token and latency counts. These client measurements cannot prove scheduler behavior or GPU utilization.
+The launcher selects tensor parallelism within one host, disables hub downloads and delegates continuous token scheduling and chunked prefill to vLLM. The token budget limits each scheduler iteration. Tune it against available KV cache. Use separate hosts and the worker ranks described above for independent replicas. Record the server version, hardware, model hash and scheduler metrics. Compare the same workload at concurrency 1 and 16 with fresh paths and warm weights. The report shows new completion tokens per wall second and p95 request latency, excluding reused responses from token and latency counts. The optional --vllm-metrics flag samples the [iteration histogram](https://docs.vllm.ai/en/latest/usage/metrics/) at /metrics before and after the run. Use one trial per dedicated server and ensure the model label matches the served name. Scheduled tokens include prefill and decode. They can include unrelated traffic or lag behind completions. They do not establish GPU utilization. A failed final scrape leaves completed outputs intact. Check for the existing file before retrying.
 
 ## Managed experiments
 
@@ -182,7 +182,7 @@ uv run python scripts/managed_trials.py train --model "$BASE_REVISION" --budget-
 
 After separate spending and data approval, use a restricted TOGETHER_API_KEY, set FOUNDRY_ALLOW_TOGETHER=true in the operator environment and repeat the exact command with `--approve "$REVIEWED_DIGEST" --ledger /private/trials`. Use one persistent directory with mode 0700 and hard-link support. Keep the ledger private and outside the checkout. An identical digest is single-use in that directory. The digest binds the operation and budget. Account permissions and approval enforcement belong to the operator. Changing the ledger, account or plan defeats local duplicate protection.
 
-The training quote must be available, permitted and within budget. Inference reserves one token per UTF-8 byte plus 256 template tokens and 16 output tokens per request. Each response records actual token usage priced at the approved rates, rounded up per request. An unexpected overrun stops subsequent requests. These reservations are estimates per plan. Apply independent provider-side limits before use. No automated retries occur. On interruption keep the reservation, check the provider account and reconcile outstanding charges before authorizing further work.
+Training pins seed 42, learning rate 0.00001, gradient norm 1, zero warmup and zero weight decay. The training quote must be available, permitted and within budget. Inference reserves one token per UTF-8 byte plus 256 template tokens and 16 output tokens per request. Each response records actual token usage priced at the approved rates, rounded up per request. An unexpected overrun stops subsequent requests. These reservations are estimates per plan. Apply independent provider-side limits before use. No automated retries occur. On interruption keep the reservation, check the provider account and reconcile outstanding charges before authorizing further work.
 
 ```sh
 uv run python scripts/managed_trials.py status "/private/trials/$TRAIN_DIGEST"

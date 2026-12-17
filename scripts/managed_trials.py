@@ -36,8 +36,22 @@ def plan(model, budget, file_id=None, rates=None):
             "training_file": identifier(file_id),
             "n_epochs": 1,
             "n_evals": 0,
-            "training_type": {"type": "Lora", "lora_r": 8, "lora_alpha": 16},
+            "training_type": {
+                "type": "Lora",
+                "lora_r": 8,
+                "lora_alpha": 16,
+                "lora_dropout": 0.0,
+                "lora_trainable_modules": "all-linear",
+            },
             "training_method": {"method": "sft", "train_on_inputs": False},
+        }
+        spec["optimizer"] = {
+            "learning_rate": 0.00001,
+            "warmup_ratio": 0.0,
+            "max_grad_norm": 1.0,
+            "weight_decay": 0.0,
+            "random_seed": 42,
+            "n_checkpoints": 1,
         }
     else:
         if (
@@ -108,7 +122,7 @@ def submit(client, spec, approval, ledger):
     folder.mkdir(mode=0o700)
     receipt(ledger, approval + ".json", {"plan": spec, "reserved_microusd": reserve})
     if training:
-        job = call(client, TUNES, training)
+        job = call(client, TUNES, {**training, **spec["optimizer"]})
         result = {"id": identifier(job["id"]), "reserved_microusd": reserve}
         receipt(folder, "job.json", result)
         return result

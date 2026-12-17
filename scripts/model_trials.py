@@ -202,7 +202,43 @@ async def execute_shard(jobs, concurrency, send, destination, checkpoint=None):
     return {"completed": len(completed), "resumed": len(jobs) - len(pending)}
 
 
-async def run(model, rank, workers, port, concurrency, destination, gsm8k=None, checkpoint=None):
+async def engine_counters(client, model):
+    """Sum vLLM histogram counts and token totals on a dedicated server."""
+    async with asyncio.timeout(10), client.stream("GET", "/metrics") as response:
+        response.raise_for_status()
+        data = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(data) + len(chunk) > 2 * 1024 * 1024:
+                raise ValueError("Oversized engine metrics")
+            data.extend(chunk)
+    totals = Counter()
+    for line in data.decode().splitlines():
+        match = re.fullmatch(r"vllm:iteration_tokens_total_(sum|count)\{([^}]*)\} (\S+)(?: \d+)?", line)
+        if match and f'model_name="{model}"' in match[2].split(","):
+            value = float(match[3])
+            if not value.is_integer() or value < 0:
+                raise ValueError("Invalid engine counters")
+            totals[match[1]] += int(value)
+    if set(totals) != {"sum", "count"}:
+        raise ValueError("Missing iteration histogram for this model")
+    return totals
+
+
+def engine_delta(start, end):
+    steps = end["count"] - start["count"]
+    tokens = end["sum"] - start["sum"]
+    if steps < 0 or tokens < 0 or (not steps and tokens):
+        raise ValueError("Inconsistent engine counters or server restart")
+    return {
+        "iterations": steps,
+        "scheduled_tokens": tokens,
+        "tokens_per_iteration": tokens / steps if steps else None,
+    }
+
+
+async def run(
+    model, rank, workers, port, concurrency, destination, gsm8k=None, checkpoint=None, vllm_metrics=False
+):
     if (
         not 1 <= workers <= 54
         or not 0 <= rank < workers
@@ -224,6 +260,7 @@ async def run(model, rank, workers, port, concurrency, destination, gsm8k=None, 
         headers=headers,
         timeout=90,
     ) as client:
+        initial = await engine_counters(client, model) if vllm_metrics else None
         started = time.monotonic()
         latencies = []
         generated = 0
@@ -246,6 +283,8 @@ async def run(model, rank, workers, port, concurrency, destination, gsm8k=None, 
 
         result = await execute_shard(jobs, concurrency, send, destination, checkpoint)
         elapsed = time.monotonic() - started
+        if initial is not None:
+            result["engine"] = engine_delta(initial, await engine_counters(client, model))
         return {
             **result,
             "rank": rank,
@@ -409,6 +448,7 @@ def main():
     worker = modes.add_parser("worker")
     worker.add_argument("destination", type=Path)
     worker.add_argument("--checkpoint", type=Path)
+    worker.add_argument("--vllm-metrics", action="store_true")
     worker.add_argument("--rank", type=int, required=True)
     worker.add_argument("--port", type=int, default=8000)
     worker.add_argument("--concurrency", type=int, default=4)

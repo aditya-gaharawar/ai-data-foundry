@@ -52,6 +52,7 @@ def test_training_quote_and_replay(managed, tmp_path):
 
     def fixture(request):
         if request.url.path.endswith("estimate-price"):
+            assert "learning_rate" not in json.loads(request.content)
             return httpx.Response(
                 200,
                 json={
@@ -62,6 +63,9 @@ def test_training_quote_and_replay(managed, tmp_path):
             )
         if request.method == "GET":
             return httpx.Response(200, json={"id": "ft-1", "status": "running"})
+        body = json.loads(request.content)
+        assert body == {**spec["training"], **spec["optimizer"]}
+        assert body["learning_rate"] == 0.00001 and body["random_seed"] == 42
         calls.append(request.url.path)
         return httpx.Response(200, json={"id": "ft-1"})
 
