@@ -199,3 +199,36 @@ uv run python scripts/benchmark_svamp.py /tmp/SVAMP.json
 ```
 
 The [SVAMP snapshot](https://github.com/arkilpatel/SVAMP/tree/78e727689e1c1bebfc4be39c446898e8e10b0518) is checksum-pinned. Keep its MIT license with any redistributed data. The script selects 617 single-operation integer problems from 1,000, covering addition, multiplication and subtraction. It maps subtraction to inventory. The existing word-frequency classifier sees only the English question and context. Gold equations define evaluation labels and exclude matching operand pairs from both curricula. Five fixed seeds compare equal sets of generated tasks. Balanced accuracy averages recall across the three operations. Inspect both raw and balanced accuracy against the majority baseline. This diagnostic cannot measure LLM reasoning, fine-tuning benefit or the full SVAMP benchmark.
+
+## Student practice
+
+Start with a [verified baseline or authorized teacher](distillation.md). For a balanced training supplement, run this from the repository root in a bootstrapped environment.
+
+```bash
+uv run python scripts/student_loop.py supplement extra-data --count 10000 --seed 42 --per-group 10
+```
+
+This reproduces the source used for Quassar Math v1 and excludes its identities across all splits. For a different verified export, replace `--count 10000` with `--source source.jsonl --sha256 SHA256` using the digest from the app. Keep the same source arguments for every step. Use fresh output directories. The supplement accepts 1–13 problems per group across 6 skills, 3 languages and 4 levels. At 10 per group, train.jsonl contains 720 new problems. Each additional file contains a translation of the same problems in matching line order. Append the chosen files only to training. Keep the original validation and test files unchanged.
+
+### Evaluate a student
+
+```bash
+uv run python scripts/student_loop.py prepare validation-job --model STUDENT_REVISION --count 10000 --seed 42
+uv run python scripts/student_loop.py score validation-results --model STUDENT_REVISION --count 10000 --seed 42 --responses completed.jsonl
+```
+
+Use the exact served model revision in both commands. Between commands, run validation-job/requests.jsonl on your approved OpenAI-compatible infrastructure. Both commands are offline. No credentials, uploads or paid calls are needed for preparation or scoring. Requests use rewritten validation prompts without targets. Never use a final test set to tune practice. A training-only supplement has no validation prompts. Evaluate against the original source.
+
+Supply one or more batch result files with custom_id, response.status_code 200, response.body.model, one assistant choice and token usage. Missing, repeated, mismatched and failed requests invalidate the run. Incomplete answers and invalid equations score zero. Preserve report.json with the run evidence. It records request identity, aggregate usage and group counts. Keep raw response files private.
+
+### Review before generation
+
+1. In Evaluations select the training version and a separate protected development benchmark corresponding to the run. Record the model revision, external evidence reference and limitations. Imported results are operator attestations. The console cannot independently prove their origin or check that the registered benchmark matches the external job.
+2. Select **Balanced across groups** or **Focus on errors**, paste groups.txt and import. Each line has a skill/language/level followed by correct and total counts. For example, `algebra/hi/advanced 4 10`. The existing single-slice flow remains available.
+3. Save a proposal with a sample limit and internal budget. Review its exact group counts before approval. Balanced practice gives equal weight to each observed group. Error weighting uses the number of misses divided by the group size plus ten, rounded to thousandths with a minimum positive weight for each failing group. The total cannot exceed twice the errors, the sample cap or the affordable count. A perfect score produces no practice.
+4. In Verified generation choose a writable training dataset and the approved curriculum. Review the estimate and start manually. Approval applies per run. The worker excludes indexed identities from the evaluated version, reserves diagnostic operands and publishes only when all approved counts match. Reuse the same source and seed to reproduce a run. Repeated runs can overlap each other, so deduplicate before combining.
+5. Compare student revisions on the same untouched final benchmark. Hold the training budget, seed and all other inputs fixed. Keep a balanced control arm. Do not infer gains from acceptance rates.
+
+For API clients, POST /v1/evaluations with disjoint exhaustive slices named `practice/algebra/hi/advanced` or `practice-balanced/algebra/hi/advanced`. Use one prefix per evaluation. POST /v1/feedback, review proposal.practice_counts, then POST /v1/feedback/{id}/decision. Use the approved feedback_id, suggested_sample_count, topic_weights, language_weights and difficulty_weights as the generate node's feedback_id, count and curriculum topics, languages and difficulty. Set wording to varied and engine to verified.text@1. Estimate the saved recipe before starting a run. The published manifest records quality.curriculum.practice_counts.
+
+Run `uv run python scripts/benchmark_practice.py` to reproduce a five-seed topic recognition diagnostic. Each arm adds 216 examples to the same baseline per seed. The frozen set contains 54 prompts for 18 problems in three languages. The score measures a small classifier's ability to recognize the operation. The diagnostic cannot establish a reasoning gain, generalization to real questions or superiority of either allocation method.
