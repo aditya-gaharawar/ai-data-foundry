@@ -26,6 +26,11 @@ class Record:
 
 engine = create_engine(settings().database_url, pool_pre_ping=True, pool_size=8, max_overflow=8)
 Session = sessionmaker(engine, expire_on_commit=False)
+# Rate counters commit independently, including when the request rolls back.
+# Avoid waiting for another slot in the pool already held by that request.
+RateSession = sessionmaker(
+    create_engine(settings().database_url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_timeout=5)
+)
 
 
 def session():

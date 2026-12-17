@@ -92,7 +92,7 @@ def scim_auth(request: Request, db=Depends(session)):
 
 
 def register(app):
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     ScimAuth = Annotated[ScimToken, Depends(scim_auth)]
 

@@ -124,16 +124,15 @@ def compatibility(capabilities, requirements):
     return True, "Resource and engine requirements match the configured capability inventory."
 
 
-def expire_leases(db, org):
-    rows = db.scalars(
-        select(ComputeJob)
-        .where(
-            ComputeJob.organization_id == org,
-            ComputeJob.status == "LEASED",
-            ComputeJob.lease_expires_at < now(),
-        )
-        .with_for_update(skip_locked=True)
-    ).all()
+def expire_leases(db, org: str | None = None):
+    query = select(ComputeJob).where(
+        ComputeJob.status == "LEASED",
+        ComputeJob.lease_expires_at < now(),
+    )
+    if org is not None:
+        query = query.where(ComputeJob.organization_id == org)
+    query = query.order_by(ComputeJob.lease_expires_at, ComputeJob.id).limit(100)
+    rows = db.scalars(query.with_for_update(skip_locked=True)).all()
     for job in rows:
         job.status = "QUEUED" if job.attempt < 3 else "FAILED"
         job.error = (
@@ -171,7 +170,7 @@ def agent_auth(request: Request, db=Depends(session)):
 
 
 def register(app):
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     AgentAuth = Annotated[ComputeAgent, Depends(agent_auth)]
 
@@ -336,15 +335,11 @@ def register(app):
     @app.get("/v1/compute/jobs", tags=["Compute"])
     def compute_jobs(p: Auth, db: DB, limit: int = Query(25, ge=1, le=100), cursor: str | None = None):
         p.require("datasets:read")
-        expire_leases(db, p.organization_id)
-        db.commit()
         return page(db, ComputeJob, p, limit, cursor)
 
     @app.get("/v1/compute/jobs/{job_id}", tags=["Compute"])
     def compute_job(job_id: str, p: Auth, db: DB):
         p.require("datasets:read")
-        expire_leases(db, p.organization_id)
-        db.commit()
         return public(get(db, ComputeJob, job_id, p.organization_id))
 
     @app.post("/v1/compute/jobs/{job_id}/cancel", tags=["Compute"])
@@ -399,23 +394,23 @@ def register(app):
             .where(ComputeJob.lease_agent_id == agent.id, ComputeJob.status == "LEASED")
         ):
             return {"job": None, "reason": "This agent already holds a live lease."}
+        free_cpu = min(pool.capabilities["cpu_cores"] - used_cpu, agent.capabilities["cpu_cores"])
+        free_memory = min(pool.capabilities["memory_gib"] - used_memory, agent.capabilities["memory_gib"])
         rows = db.scalars(
             select(ComputeJob)
             .where(
                 ComputeJob.organization_id == agent.organization_id,
                 ComputeJob.pool_id == pool.id,
                 ComputeJob.status == "QUEUED",
+                ComputeJob.requirements["cpu_cores"].as_integer() <= free_cpu,
+                ComputeJob.requirements["memory_gib"].as_float() <= free_memory,
+                ComputeJob.requirements["engine"].as_string().in_(list(agent.capabilities["engines"])),
             )
-            .order_by(ComputeJob.created_at)
+            .order_by(ComputeJob.created_at, ComputeJob.id)
             .with_for_update(skip_locked=True)
             .limit(20)
         ).all()
         for job in rows:
-            if (
-                used_cpu + job.requirements["cpu_cores"] > pool.capabilities["cpu_cores"]
-                or used_memory + job.requirements["memory_gib"] > pool.capabilities["memory_gib"]
-            ):
-                continue
             if not compatibility(agent.capabilities, job.requirements)[0]:
                 continue
             version = db.scalar(
@@ -433,6 +428,7 @@ def register(app):
                 continue
             token = secrets.token_urlsafe(32)
             job.status, job.lease_agent_id, job.lease_secret_hash = "LEASED", agent.id, digest(token)
+            job.error = None
             job.attempt += 1
             job.lease_expires_at = now() + timedelta(seconds=job.requirements["lease_seconds"])
             job.result = {"lease_started_at": now().isoformat()}
@@ -444,6 +440,7 @@ def register(app):
                     "kind": job.kind,
                     "attempt": job.attempt,
                     "lease_token": token,
+                    "lease_seconds": job.requirements["lease_seconds"],
                     "expires_at": job.lease_expires_at.isoformat(),
                     "artifact_url": f"/v1/compute/agent/jobs/{job.id}/artifact",
                 }
@@ -502,8 +499,11 @@ def register(app):
                 Version.id == job.version_id, Version.organization_id == agent.organization_id
             )
         )
-        data = read_artifact(version.manifest["data_artifact"])
-        return Response(data, media_type="application/x-ndjson", headers={"X-Content-SHA256": digest(data)})
+        artifact = version.manifest["data_artifact"]
+        data = read_artifact(artifact)
+        db.commit()
+        headers = {"X-Content-SHA256": artifact["sha256"]}
+        return Response(data, media_type="application/x-ndjson", headers=headers)
 
     @app.post("/v1/compute/agent/jobs/{job_id}/renew", tags=["Agent protocol"])
     def renew_agent_lease(job_id: str, request: Request, agent: AgentAuth, db: DB):

@@ -13,7 +13,13 @@ from .errors import Problem
 
 def client(public: bool = False, *, config: Config | None = None):
     s = settings()
-    defaults = Config(signature_version="s3v4", s3={"addressing_style": "path"}, retries={"max_attempts": 2})
+    defaults = Config(
+        signature_version="s3v4",
+        s3={"addressing_style": "path"},
+        retries={"max_attempts": 2},
+        connect_timeout=3,
+        read_timeout=10,
+    )
     return boto3.client(
         "s3",
         endpoint_url=s.s3_public_endpoint if public else s.s3_endpoint,
@@ -67,7 +73,10 @@ def put_immutable(organization_id: str, payload: bytes, content_type: str) -> di
         ):
             raise
         existing = s3.get_object(Bucket=settings().s3_bucket, Key=key)
-        actual = existing["Body"].read()
+        try:
+            actual = existing["Body"].read()
+        finally:
+            existing["Body"].close()
         if actual != payload:
             raise Problem(409, "ARTIFACT_CONFLICT", "Content-addressed object integrity failed.") from None
         version = existing.get("VersionId")
@@ -102,7 +111,11 @@ def read_artifact(artifact: dict) -> bytes:
                     "This artifact was not included in the operator's recovery snapshot.",
                 )
             args["VersionId"] = mapping[key]
-    data = client().get_object(**args)["Body"].read()
+    stream = client().get_object(**args)["Body"]
+    try:
+        data = stream.read()
+    finally:
+        stream.close()
     if hashlib.sha256(data).hexdigest() != artifact["sha256"] or len(data) != artifact["bytes"]:
         raise Problem(409, "ARTIFACT_CORRUPT", "The artifact no longer matches the immutable manifest.")
     return data

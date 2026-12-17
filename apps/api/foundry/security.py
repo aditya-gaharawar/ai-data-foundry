@@ -1,9 +1,7 @@
 import base64
 import hashlib
 import hmac
-import ipaddress
 import json
-import socket
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -17,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session as DBSession
 
 from .config import settings
-from .db import Session, now, session
+from .db import RateSession, now, session
 from .errors import Problem
 from .models import ApiKey, LoginSession, Membership, RateLimit, User
 
@@ -83,7 +81,7 @@ def rate_limit(identity: str, maximum: int):
 
     stamp = int(time.time() // 60)
     key = digest(f"{identity}:{stamp}")
-    with Session.begin() as db:
+    with RateSession.begin() as db:
         query = insert(RateLimit).values(key=key, count=1, expires_at=now() + timedelta(minutes=2))
         count = db.scalar(
             query.on_conflict_do_update(
@@ -136,14 +134,6 @@ def validate_webhook_url(url: str) -> None:
     raise Problem(
         422, "EXTERNAL_DELIVERY_DISABLED", "Local mode allows only configured local webhook receivers."
     )
-
-
-def check_public_address(host: str) -> bool:
-    """Reserved for future reviewed external delivery; never used to bypass the local allowlist."""
-    try:
-        return all(ipaddress.ip_address(row[4][0]).is_global for row in socket.getaddrinfo(host, None))
-    except socket.gaierror:
-        return False
 
 
 @dataclass

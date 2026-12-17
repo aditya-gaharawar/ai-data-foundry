@@ -302,3 +302,57 @@ screenshots or application-level checks are available. CI is manual. Pending
 checks include make lint, make test, make test-integration, make test-security,
 make test-e2e, make smoke, pnpm build and the curation benchmark on both commits.
 No deployment or external provider work was performed.
+
+## Production hardening branch
+
+Started from 072bdc1 on production/foundry-hardening. No hosted target was
+provisioned. Existing accounts, contracts and published objects are retained.
+The branch adds a reversible index migration. Run it during a maintenance window.
+
+GitHub Actions run 49733458707, static job 153204806521 on df7b9e6
+- Ruff checks, TypeScript checks, unit tests and Next.js build exited 0.
+- 62 tests passed in the unit selection. Integration and security tests run separately.
+- The original e59b234 implementation and the branch produced matching report
+  hashes on eight benchmark cases. Median of seven 500-row runs in milliseconds
+  was 391.70 to 16.69 for distinct data, 9.34 to 2.23 for exact repeats,
+  451.63 to 224.99 for a shared prefix and 15.55 to 12.40 for near repeats.
+- Earlier runner findings included unsorted imports, index formatting, Blender
+  archive root handling and host CA mount portability. Consult the exact head
+  run for final service, browser and container status. No staging or production
+  sign-off is implied.
+
+## Training integrity and dependency review
+
+On production/generation-studio, updated only DiskCache in uv.lock and removed two advisory exceptions. The runtime still refuses caches. Added optional deterministic problem splits, payload checksum and identity checks, consistent Parquet reward schemas and an Arrow round-trip check in CI. No API route or model change.
+
+Local checks exited 0 for uv lock --check --offline, Ruff on changed Python files, PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_generation.py tests/test_training.py (18 passed) and PYTHONPATH=apps/api python scripts/check_parquet.py (four formats, eight shards each). GitHub Actions 49764187447 covers the dependency change. Consult the current head workflow for the full stack status. No deployment or external inference.
+
+## Offline environments and paired trials
+
+GitHub Actions 49764941053 and 49764948197 passed the security, training export, real services and release image checks at a70ad93. CodeQL run 49764940205 passed. Added CLI environments and model trial files without changing any public route. Instructions and boundaries are in docs/runbooks/generation.md.
+
+Local checks exited 0 for Ruff on the new files and PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_environments.py tests/test_training.py tests/test_generation.py tests/test_trials.py (24 passed). The initial 16 by 16 grid missed the decay tolerance. A 24 by 24 grid passed at the same tolerance. Three processes reproduced the serial arm run. Eight offline browser episodes passed using a temporary Chromium binary after the system executable was missing. No extra browser package was added to the project. The trial planner emitted 816 training rows and 54 requests across four files at seed 42. Parser tests use protocol fixtures and provide no model-quality evidence.
+
+No commercial inference, training, GPU throughput, real hardware, general desktop tasks or deployment verified. See the head workflow for service checks and browser evidence.
+
+### External test preparation
+
+Prepared the pinned GSM8K test split on four ranks (330, 330, 330 and 329 questions). cmp on the default and external training files exited 0 with 816 examples in each. Ruff and the focused pytest selection above exited 0 with 26 tests. Added read-only completed Batch retrieval. No credentials were used and no provider response, fine-tuning result or hardware throughput is claimed. No change to existing admission or billing.
+
+### SCIM revocation regression
+
+Push workflow 49832984333 failed the browser assertion for a newly revoked provisioning token. The same commit passed the browser phase on PR run 49833004331. The console previously discarded the mutation result and relied on a global refetch. It now copies only the server-confirmed revoked flag into the matching organization and token, cancels older list reads and revalidates the scoped list. The browser test additionally checks the POST status and response identity and verifies persistence after a reload. The exact timing of the original intermittent failure was not captured. See the final commit checks for regression evidence.
+
+### Holdout isolation
+
+Both 19a6322 workflows passed the stronger browser assertion, including reload. The push security run 49835319001 caught an existing training overlap during holdout setup. Replaced random addition fixtures with separate verified algebra bands for the integration, security and browser holdouts. Added a negative test that deliberately publishes identical inputs twice and requires HOLDOUT_ALREADY_CONTAMINATED. The post-protection training, search and export rejection assertions remain enforced. No admission checks or production data were changed.
+
+### Schedule input normalization
+
+PR run 49837899311 passed while the push run 49837881587 failed on Playwright filling the exact-minute value 2026-12-16T21:28:00. The test helper now follows datetime-local normalization by omitting zero seconds. A browser regression test checks round trips on both sides of midnight and at exact minutes. All 86,400 second offsets in a local Node round-trip check passed. Existing schedule assertions and production timing are unchanged.
+
+## Resumable evaluation and paired model comparisons
+
+Baseline 7be4f66 passed GitHub Actions runs 49844980162 and 49844960297. Added opt-in worker checkpoints, atomic JSONL publication and a compare command for complete result sets. No new public route or production configuration. See docs/runbooks/generation.md for usage and storage boundaries.
+
+Ruff formatting and lint on scripts/model_trials.py and tests/test_trials.py exited 0. PYTHONPATH=apps/api python -m pytest --noconftest -q tests/test_{generation,training,trials,environments}.py exited 0 with 28 passed. Protocol fixtures demonstrated interrupted recovery, tamper detection and order-independent comparison. No new external inference, paid training or GPU evaluation ran. See the head CI run for full service verification.

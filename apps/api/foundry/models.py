@@ -46,6 +46,7 @@ class Membership(Base):
 
 class LoginSession(Base):
     __tablename__ = "sessions"
+    __table_args__ = (Index("ix_sessions_expiration", "expires_at"),)
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     csrf_hash: Mapped[str] = mapped_column(String(64))
@@ -74,6 +75,7 @@ class ApiKey(TenantRecord, Base):
 
 class Dataset(TenantRecord, Base):
     __tablename__ = "datasets"
+    __table_args__ = (Index("ix_datasets_project_page", "organization_id", "project_id", "created_at", "id"),)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
@@ -111,6 +113,9 @@ class Recipe(TenantRecord, Base):
 
 class RecipeRevision(TenantRecord, Base):
     __tablename__ = "recipe_revisions"
+    __table_args__ = (
+        Index("ix_recipe_revisions_history", "organization_id", "recipe_id", "created_at", "id"),
+    )
     recipe_id: Mapped[str] = mapped_column(ForeignKey("recipes.id"))
     digest: Mapped[str] = mapped_column(String(64))
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
@@ -118,6 +123,7 @@ class RecipeRevision(TenantRecord, Base):
 
 class Run(TenantRecord, Base):
     __tablename__ = "runs"
+    __table_args__ = (Index("ix_runs_tenant_page", "organization_id", "created_at", "id"),)
     dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id"))
     recipe_revision_id: Mapped[str] = mapped_column(ForeignKey("recipe_revisions.id"))
     submitted_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
@@ -138,6 +144,7 @@ class Run(TenantRecord, Base):
 
 class RunEvent(TenantRecord, Base):
     __tablename__ = "run_events"
+    __table_args__ = (Index("ix_run_events_timeline", "run_id", "created_at", "id"),)
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), index=True)
     event_type: Mapped[str] = mapped_column(String(80))
     message: Mapped[str] = mapped_column(Text)
@@ -183,6 +190,7 @@ class Webhook(TenantRecord, Base):
 
 class Outbox(TenantRecord, Base):
     __tablename__ = "outbox"
+    __table_args__ = (Index("ix_outbox_pending", "dispatched", "created_at", "id"),)
     kind: Mapped[str] = mapped_column(String(30))
     resource_id: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
@@ -191,7 +199,10 @@ class Outbox(TenantRecord, Base):
 
 class Delivery(TenantRecord, Base):
     __tablename__ = "webhook_deliveries"
-    __table_args__ = (UniqueConstraint("webhook_id", "event_id"),)
+    __table_args__ = (
+        UniqueConstraint("webhook_id", "event_id"),
+        Index("ix_webhook_deliveries_due", "status", "next_attempt_at", "id"),
+    )
     webhook_id: Mapped[str] = mapped_column(ForeignKey("webhooks.id"))
     event_id: Mapped[str] = mapped_column(ForeignKey("outbox.id"))
     status: Mapped[str] = mapped_column(String(30), default="PENDING")
@@ -367,6 +378,7 @@ class SearchEntry(TenantRecord, Base):
     __tablename__ = "search_entries"
     __table_args__ = (
         UniqueConstraint("version_id", "sample_index"),
+        Index("ix_search_prompt", "organization_id", "prompt_key"),
         Index("ix_search_entries_vector", "search_vector", postgresql_using="gin"),
     )
     version_id: Mapped[str] = mapped_column(ForeignKey("dataset_versions.id"))
@@ -374,6 +386,7 @@ class SearchEntry(TenantRecord, Base):
     sample_index: Mapped[int] = mapped_column(Integer)
     sample_id: Mapped[str] = mapped_column(String(100))
     content_hash: Mapped[str] = mapped_column(String(64), index=True, default="", server_default="")
+    prompt_key: Mapped[str | None] = mapped_column(String(64))
     excerpt: Mapped[str] = mapped_column(String(1000))
     search_text: Mapped[str] = mapped_column(Text)
     search_vector: Mapped[Any] = mapped_column(

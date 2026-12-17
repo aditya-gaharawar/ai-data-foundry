@@ -73,7 +73,10 @@ export function TeacherStudio() {
       <ErrorNotice error={providers.error || catalog.error || action.error} />
       <div className="capability-grid">
         {catalog.data?.items.map((item) => (
-          <div className="panel capability-card" key={item.kind}>
+          <div
+            className="panel capability-card"
+            key={item.model_ref || item.kind}
+          >
             <div className="section-row">
               <Sparkles size={17} />
               <Status value={item.state} />
@@ -167,7 +170,7 @@ export function TeacherStudio() {
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            const readyModel = localEntry?.model_ref;
+            const readyModel = model || localEntry?.model_ref;
             if (
               kind === "local.gguf" &&
               (!readyModel || localEntry?.state !== "READY")
@@ -245,6 +248,23 @@ export function TeacherStudio() {
               <option value="http.image">External image · blocked</option>
             </select>
           </label>
+          {kind === "local.gguf" && (
+            <label className="field">
+              Installed model
+              <select
+                value={model || localEntry?.model_ref || ""}
+                onChange={(event) => setModel(event.target.value)}
+              >
+                {catalog.data?.items
+                  .filter((x) => x.kind === "local.gguf")
+                  .map((x) => (
+                    <option key={x.model_ref} value={x.model_ref}>
+                      {x.model_ref}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {kind !== "local.gguf" && (
             <>
               <label className="field">
@@ -364,8 +384,8 @@ export function SimulationStudio() {
         ))}
       </div>
       <div className="notice">
-        Blender uses scripted camera/object motion and primitive assets. These
-        episodes do not represent robot dynamics or sim-to-real validation.
+        Blender supports scripted motion and analytic free fall. These episodes
+        do not represent robot dynamics or sim-to-real validation.
       </div>
       <GenerationForm mode="simulate" providers={[]} />
     </>
@@ -386,10 +406,14 @@ function GenerationForm({
   const datasets = useResource<Page<Dataset>>("/datasets?limit=100");
   const [datasetId, setDatasetId] = useState("");
   const [providerId, setProviderId] = useState("");
+  const [critic, setCritic] = useState("");
+  const [temperature, setTemperature] = useState(0.2);
+  const [topP, setTopP] = useState(0.95);
   const [instructions, setInstructions] = useState("");
   const [count, setCount] = useState(1);
   const [seed, setSeed] = useState(42);
   const [frames, setFrames] = useState(1);
+  const [motion, setMotion] = useState("scripted");
   const [shape, setShape] = useState("cube");
   const [resolution, setResolution] = useState(128);
   const [estimate, setEstimate] = useState<Record<string, unknown> | null>(
@@ -416,6 +440,9 @@ function GenerationForm({
     mode === "teacher"
       ? {
           connection_id: providerId,
+          temperature,
+          top_p: topP,
+          ...(critic ? { critic_id: critic } : {}),
           instructions,
           count,
           seed,
@@ -427,7 +454,8 @@ function GenerationForm({
           count,
           frames_per_scene: frames,
           resolution,
-          fps: 10,
+          motion,
+          fps: motion === "drop" ? 4 : 10,
           seed,
           render_samples: 4,
         };
@@ -548,10 +576,80 @@ function GenerationForm({
                 >
                   <option value="cube">Cube</option>
                   <option value="sphere">Sphere</option>
+                  <option value="cylinder">Cylinder</option>
                 </select>
               </label>
             )}
           </div>
+          {mode === "simulate" && (
+            <label className="field">
+              <span>Motion</span>
+              <select
+                value={motion}
+                onChange={(event) => setMotion(event.target.value)}
+              >
+                <option value="scripted">Scripted translation</option>
+                <option value="drop">Gravity and bounce · 4 fps</option>
+              </select>
+              {motion === "drop" && (
+                <small>Use three frames to see the first bounce.</small>
+              )}
+            </label>
+          )}
+          {mode === "teacher" && (
+            <details className="evidence-details">
+              <summary>Sampling and review</summary>
+              <label className="field">
+                Critic connection
+                <select
+                  value={critic}
+                  onChange={(event) => setCritic(event.target.value)}
+                >
+                  <option value="">No critique</option>
+                  {providers
+                    .filter(
+                      (item) =>
+                        item.state === "READY" && item.kind === "local.gguf",
+                    )
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <div className="field-row">
+                <label className="field">
+                  Temperature
+                  <input
+                    type="number"
+                    min={0}
+                    max={1.5}
+                    step={0.01}
+                    value={temperature}
+                    onChange={(event) =>
+                      setTemperature(Number(event.target.value))
+                    }
+                  />
+                </label>
+                <label className="field">
+                  Top p
+                  <input
+                    type="number"
+                    min={0.01}
+                    max={1}
+                    step={0.01}
+                    value={topP}
+                    onChange={(event) => setTopP(Number(event.target.value))}
+                  />
+                </label>
+              </div>
+              <small>
+                Critiques remain unreviewed. A second connection may use the
+                same model.
+              </small>
+            </details>
+          )}
           {mode === "teacher" && (
             <label className="field">
               <span>Generation instructions</span>

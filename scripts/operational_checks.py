@@ -22,7 +22,16 @@ import httpx
 from foundry.automation import MAINTENANCE_LOCK
 from foundry.config import settings
 from foundry.db import Session, now
-from foundry.models import Base, ComputeJob, Dataset, Organization, Run, Version, WorkflowSchedule
+from foundry.models import (
+    Base,
+    ComputeJob,
+    Dataset,
+    ErasureRequest,
+    Organization,
+    Run,
+    Version,
+    WorkflowSchedule,
+)
 from foundry.operations import sign_proof, source_fingerprint
 from foundry.security import canonical
 from foundry.storage import client
@@ -85,13 +94,21 @@ def save_proof(kind, report, *, publish=True):
 def bounded_load(requests=60, concurrency=4):
     if not 10 <= requests <= 120 or not 1 <= concurrency <= 8:
         raise ValueError("Local proof is limited to 10–120 requests and 1–8 concurrent readers.")
+    paths = [
+        "/v1/datasets?limit=10",
+        "/v1/overview",
+        "/v1/runs?limit=10",
+        "/v1/recipes?limit=25",
+        "/v1/projects",
+        "/v1/usage",
+    ]
     durations, statuses = [], []
     with auth_client() as http:
         started = time.monotonic()
 
         def read(index):
             begin = time.monotonic()
-            response = http.get(["/v1/datasets?limit=10", "/v1/overview", "/v1/runs?limit=10"][index % 3])
+            response = http.get(paths[index % len(paths)])
             return (time.monotonic() - begin) * 1000, response.status_code
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -104,6 +121,7 @@ def bounded_load(requests=60, concurrency=4):
     return {
         "status": "PASS" if errors == 0 and ordered[int(len(ordered) * 0.95) - 1] < 5000 else "FAIL",
         "requests": requests,
+        "paths": paths,
         "concurrency": concurrency,
         "errors": errors,
         "p50_ms": round(statistics.median(ordered), 2),
@@ -116,6 +134,8 @@ def bounded_load(requests=60, concurrency=4):
 
 
 def restore_drill():
+    if not settings().local:
+        raise RuntimeError("The isolated restore drill requires a local workspace.")
     identity = uuid.uuid4().hex[:12]
     database, bucket = "foundry_recovery_" + identity, "foundry-recovery-" + identity
     root = Path(".local/backups")
@@ -153,9 +173,12 @@ def restore_drill():
                 .select_from(ComputeJob)
                 .where(ComputeJob.status.in_(["QUEUED", "LEASED"]))
             )
+            active += db.scalar(
+                select(func.count()).select_from(ErasureRequest).where(ErasureRequest.status == "ERASING")
+            )
             if active:
                 raise RuntimeError(
-                    "Pause/cancel active schedules and finish/cancel dataset and compute jobs before a consistent local drill."
+                    "Pause schedules and let runs, erasures and compute jobs finish before the restore drill."
                 )
             counts = {
                 table.name: db.scalar(select(func.count()).select_from(table))
@@ -164,7 +187,7 @@ def restore_drill():
                 not in {
                     "rate_limits",
                     "heartbeats",
-                    "login_sessions",
+                    "sessions",
                     "idempotency",
                     "audit_events",
                     "webhook_deliveries",

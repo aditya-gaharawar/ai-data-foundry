@@ -6,6 +6,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -16,6 +17,7 @@ from pydantic import Field
 from .config import settings
 from .errors import Problem
 from .media import prepare_image
+from .references import reference_guard
 from .schemas import Strict
 from .security import digest
 from .storage import put_immutable
@@ -23,7 +25,11 @@ from .storage import put_immutable
 
 class SimulationConfig(Strict):
     engine: Literal["blender.procedural@1", "isaac.sim", "isaac.lab"] = "blender.procedural@1"
-    object_type: Literal["cube", "sphere"] = "cube"
+    motion: Literal["scripted", "drop"] = "scripted"
+    gravity: float = Field(default=9.81, ge=0.1, le=30, allow_inf_nan=False)
+    restitution: float = Field(default=0.6, ge=0, le=0.95, allow_inf_nan=False)
+    randomize: bool = False
+    object_type: Literal["cube", "sphere", "cylinder"] = "cube"
     count: int = Field(default=1, ge=1, le=5)
     frames_per_scene: int = Field(default=1, ge=1, le=3)
     resolution: Literal[64, 128, 256] = 128
@@ -67,7 +73,8 @@ def require_simulator(config):
         raise Problem(409, "BLOCKED_EXTERNAL", state["reason"])
 
 
-def render_scene(config, organization_id, heartbeat, cancelled):
+@contextmanager
+def rendered_scene(config, organization_id, heartbeat, cancelled):
     require_simulator(config)
     script = Path(__file__).with_name("blender_runtime.py").resolve()
     with tempfile.TemporaryDirectory(prefix="foundry-blender-") as directory:
@@ -124,73 +131,84 @@ def render_scene(config, organization_id, heartbeat, cancelled):
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
-        frames = json.loads((base / "frames.json").read_text())
-        samples = []
-        for frame in frames:
-            rgb = (base / frame.pop("rgb_file")).read_bytes()
-            mask_path = base / frame.pop("mask_file")
-            mask = Image.open(mask_path).convert("L")
-            bounds = mask.getbbox()
-            if not bounds or mask.size != (config["resolution"], config["resolution"]):
-                raise Problem(
-                    422,
-                    "SIMULATION_ALIGNMENT_FAILED",
-                    "Rendered mask and image must be aligned and contain a visible object.",
-                )
-            x, y, right, bottom = bounds
-            media = prepare_image(rgb, "image/png", organization_id)
-            scene = put_immutable(
-                organization_id, (base / frame.pop("scene_file")).read_bytes(), "model/gltf-binary"
+        with reference_guard(organization_id):
+            heartbeat()
+            if cancelled():
+                raise Problem(409, "CANCELLED", "Scene cancelled before artifact attachment.")
+            yield _store_frames(config, organization_id, base, started, script, heartbeat)
+
+
+def _store_frames(config, organization_id, base, started, script, heartbeat):
+    frames = json.loads((base / "frames.json").read_text())
+    samples = []
+    for frame in frames:
+        heartbeat()
+        rgb = (base / frame.pop("rgb_file")).read_bytes()
+        mask_path = base / frame.pop("mask_file")
+        mask = Image.open(mask_path).convert("L")
+        bounds = mask.getbbox()
+        if not bounds or mask.size != (config["resolution"], config["resolution"]):
+            raise Problem(
+                422,
+                "SIMULATION_ALIGNMENT_FAILED",
+                "Rendered mask and image must be aligned and contain a visible object.",
             )
-            sample = {
-                "payload": {
-                    "image": media,
-                    "simulation": {
-                        **frame,
-                        "mask_artifact": put_immutable(organization_id, mask_path.read_bytes(), "image/png"),
-                        "scene_artifact": scene,
-                        "engine": "blender.procedural@1",
-                        "engine_version": settings().blender_version,
-                        "label_coordinates": "top-left pixel x/y/width/height; visible object-index mask",
-                        "physics": "scripted primitive motion; no robot dynamics or real-world accuracy claim",
-                    },
+        x, y, right, bottom = bounds
+        media = prepare_image(rgb, "image/png", organization_id)
+        scene = put_immutable(
+            organization_id, (base / frame.pop("scene_file")).read_bytes(), "model/gltf-binary"
+        )
+        sample = {
+            "payload": {
+                "image": media,
+                "simulation": {
+                    **frame,
+                    "mask_artifact": put_immutable(organization_id, mask_path.read_bytes(), "image/png"),
+                    "scene_artifact": scene,
+                    "engine": "blender.procedural@1",
+                    "engine_version": settings().blender_version,
+                    "label_coordinates": "top-left pixel x/y/width/height; visible object-index mask",
+                    "physics": "analytic vertical drop with instantaneous impacts"
+                    if config["motion"] == "drop"
+                    else "scripted primitive motion; no robot dynamics or real-world accuracy claim",
                 },
-                "annotation": {
-                    "kind": "boxes",
-                    "boxes": [
-                        {
-                            "label": config["object_type"],
-                            "x": x,
-                            "y": y,
-                            "width": right - x,
-                            "height": bottom - y,
-                        }
-                    ],
-                },
-                "review_status": "SIMULATION_DERIVED",
-            }
-            samples.append(sample)
-        return {
-            "samples": samples,
-            "metadata": {
-                "engine": "blender.procedural@1",
-                "version": settings().blender_version,
-                "script_sha256": digest(script.read_bytes()),
-                "seed": config["seed"],
-                "frames": len(samples),
-                "duration_ms": round((time.monotonic() - started) * 1000),
-                "sensor_types": ["rgb", "object_index_mask"],
-                "units": "meters, seconds, radians",
             },
+            "annotation": {
+                "kind": "boxes",
+                "boxes": [
+                    {
+                        "label": config["object_type"],
+                        "x": x,
+                        "y": y,
+                        "width": right - x,
+                        "height": bottom - y,
+                    }
+                ],
+            },
+            "review_status": "SIMULATION_DERIVED",
         }
+        samples.append(sample)
+    return {
+        "samples": samples,
+        "metadata": {
+            "engine": "blender.procedural@1",
+            "version": settings().blender_version,
+            "script_sha256": digest(script.read_bytes()),
+            "seed": config["seed"],
+            "frames": len(samples),
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "sensor_types": ["rgb", "object_index_mask"],
+            "units": "meters, seconds, radians",
+        },
+    }
 
 
 def register(app):
     from fastapi import Request, Response
 
-    from .api import DB, Auth, get
     from .models import Version
-    from .recipes import parse_jsonl
+    from .request_data import DB, Auth, get
+    from .sample_pages import find_sample
     from .storage import read_artifact
 
     @app.get("/v1/simulations/capabilities", tags=["Simulation"])
@@ -221,14 +239,7 @@ def register(app):
     def simulation_artifact(version_id: str, sample_id: str, kind: str, request: Request, p: Auth, db: DB):
         p.require("datasets:read")
         version = get(db, Version, version_id, p.organization_id)
-        sample = next(
-            (
-                row
-                for row in parse_jsonl(read_artifact(version.manifest["data_artifact"]))
-                if row["sample_id"] == sample_id
-            ),
-            None,
-        )
+        sample = find_sample(db, version, sample_id)
         if not sample or kind not in {"mask", "scene"} or "simulation" not in sample["payload"]:
             raise Problem(404, "NOT_FOUND", "Simulation artifact not found.")
         artifact = sample["payload"]["simulation"][kind + "_artifact"]

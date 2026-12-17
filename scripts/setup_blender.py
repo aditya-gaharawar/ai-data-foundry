@@ -54,8 +54,12 @@ def main():
                 if hasher.hexdigest() != SHA256:
                     raise SystemExit("Official Blender runtime checksum mismatch; refusing extraction.")
                 with tarfile.open(archive) as bundle:
-                    if any(not member.name.startswith(NAME + "/") for member in bundle.getmembers()):
-                        raise SystemExit("Runtime archive has unexpected paths.")
+                    for member in bundle:
+                        path = Path(member.name)
+                        if not path.parts or path.parts[0] != NAME or ".." in path.parts:
+                            raise SystemExit("Runtime archive has unexpected paths.")
+                        if path == Path(NAME) and not member.isdir():
+                            raise SystemExit("Runtime archive root must be a directory.")
                     bundle.extractall(folder, filter="data")
             finally:
                 archive.unlink(missing_ok=True)

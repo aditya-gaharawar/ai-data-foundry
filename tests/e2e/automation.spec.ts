@@ -8,8 +8,25 @@ const password = readFileSync(".env", "utf8")
   .split("\n")
   .find((line) => line.startsWith("DEV_PASSWORD="))!
   .slice("DEV_PASSWORD=".length);
-const istInput = (delay: number) =>
-  new Date(Date.now() + delay + 330 * 60_000).toISOString().slice(0, 19);
+const istInput = (delay: number, now = Date.now()) =>
+  new Date(now + delay + 330 * 60_000)
+    .toISOString()
+    .slice(0, 19)
+    .replace(/:00$/, "");
+
+test("schedule inputs round-trip IST midnight and nonzero seconds", async ({
+  page,
+}) => {
+  await page.setContent('<input type="datetime-local" step="1" />');
+  const input = page.locator("input");
+  const start = Date.parse("2026-12-16T18:29:59Z");
+  for (const delay of [0, 1000, 2000, 61000]) {
+    const value = istInput(delay, start);
+    await input.fill(value);
+    await expect(input).toHaveValue(value);
+    expect(Date.parse(`${value}+05:30`)).toBe(start + delay);
+  }
+});
 
 async function signIn(page: Page) {
   await page.goto("/login");

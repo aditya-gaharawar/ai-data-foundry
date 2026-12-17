@@ -34,9 +34,20 @@ def main():
                     raise SystemExit("Unsupported operator; refusing arbitrary work.")
                 started = time.monotonic()
                 headers = {"X-Lease-Token": job["lease_token"]}
-                data = client.get(job["artifact_url"], headers=headers)
-                data.raise_for_status()
-                sha = hashlib.sha256(data.content).hexdigest()
+                checksum = hashlib.sha256()
+                size = 0
+                interval = job.get("lease_seconds", 2) / 2
+                renew_at = started + interval
+                with client.stream("GET", job["artifact_url"], headers=headers) as data:
+                    data.raise_for_status()
+                    for chunk in data.iter_bytes(chunk_size=65536):
+                        if time.monotonic() >= renew_at:
+                            url = f"/v1/compute/agent/jobs/{job['id']}/renew"
+                            client.post(url, headers=headers).raise_for_status()
+                            renew_at = time.monotonic() + interval
+                        checksum.update(chunk)
+                        size += len(chunk)
+                sha = checksum.hexdigest()
                 if sha != data.headers["X-Content-SHA256"]:
                     raise SystemExit("Artifact checksum mismatch.")
                 result = client.post(
@@ -45,7 +56,7 @@ def main():
                     json={
                         "attempt": job["attempt"],
                         "sha256": sha,
-                        "bytes": len(data.content),
+                        "bytes": size,
                         "processing_ms": round((time.monotonic() - started) * 1000),
                     },
                 )

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync, mkdirSync } from "node:fs";
 
 const password = readFileSync(".env", "utf8")
@@ -10,12 +11,14 @@ const password = readFileSync(".env", "utf8")
 const evidence = "verification/evidence/p07-p12/screenshots";
 mkdirSync(evidence, { recursive: true });
 
-async function signIn(page: Page) {
+async function signIn(
+  page: Page,
+  email = "alex@foundry.local",
+  secret = password,
+) {
   await page.goto("/login");
-  await page
-    .getByLabel("Email address", { exact: true })
-    .fill("alex@foundry.local");
-  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(secret);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true }),
@@ -74,6 +77,7 @@ async function generate(
   page: Page,
   data: { id: string; project_id: string },
   seed = Date.now() % 10000000,
+  holdout = false,
 ) {
   const recipe = await api<{ revision: { id: string } }>(
     page,
@@ -85,7 +89,23 @@ async function generate(
         name: "Browser deterministic source",
         schema_version: "1.0",
         nodes: [
-          { id: "source", type: "generate", config: { count: 3, seed } },
+          {
+            id: "source",
+            type: "generate",
+            config: {
+              count: 3,
+              seed,
+              ...(holdout
+                ? {
+                    engine: "verified.text@1",
+                    curriculum: {
+                      topics: { algebra: 1 },
+                      difficulty: { foundation: 1 },
+                    },
+                  }
+                : {}),
+            },
+          },
           {
             id: "validate",
             type: "validate",
@@ -115,7 +135,15 @@ async function generate(
 async function waitRun(page: Page, id: string) {
   await expect
     .poll(
-      async () => (await api<{ status: string }>(page, `/runs/${id}`)).status,
+      async () => {
+        const run = await api<{ status: string; error?: string }>(
+          page,
+          `/runs/${id}`,
+        );
+        if (run.status === "FAILED" || run.status === "CANCELLED")
+          throw new Error(`Run ${id} ${run.status}: ${run.error}`);
+        return run.status;
+      },
       { timeout: 180000 },
     )
     .toBe("SUCCEEDED");
@@ -325,7 +353,7 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
     "text",
     `Browser benchmark ${Date.now()}`,
   );
-  const heldRun = await generate(page, held, Date.now() % 10000000);
+  const heldRun = await generate(page, held, Date.now() % 10000000, true);
   await api(page, `/governance/datasets/${held.id}`, "POST", {
     expected_revision: 1,
     action: "protect_holdout",
@@ -412,11 +440,31 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
     );
   // A slow list refresh must not leave a successfully imported evaluation
   // missing from the feedback form's required select.
-  let delayEvaluationRefresh = true;
-  await page.route("**/api/v1/evaluations?limit=100", async (route) => {
-    if (delayEvaluationRefresh)
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-    await route.continue();
+  // Delay delivery of the real GET response. TanStack can cancel a refresh
+  // during the next mutation, which invalidates a pending Playwright route.
+  const refresh = await page.evaluateHandle(() => {
+    const original = window.fetch;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let count = 0;
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/api/v1/evaluations?limit=100")) {
+        count++;
+        const response = await original(input, init);
+        await pending;
+        init?.signal?.throwIfAborted();
+        return response;
+      }
+      return original(input, init);
+    };
+    return () => {
+      window.fetch = original;
+      release();
+      return count;
+    };
   });
   const importedResponse = page.waitForResponse(
     (response) =>
@@ -449,7 +497,8 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
   await expect(
     page.getByText("Bounded feedback proposal saved.", { exact: true }),
   ).toBeVisible();
-  delayEvaluationRefresh = false;
+  expect(await refresh.evaluate((release) => release())).toBeGreaterThan(0);
+  await refresh.dispose();
   await page
     .getByLabel("Feedback decision note", { exact: true })
     .fill("Reviewed bounded fixture recommendation, manual launch only");
@@ -465,7 +514,6 @@ test("Evaluations console compares versions, imports fixture counts, and saves a
     page.getByText("Feedback decision saved.", { exact: true }),
   ).toBeVisible();
   await screenshot(page, "evaluation-diff-feedback-light");
-  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("Governance console records policy, legal hold, independent request, and SCIM revocation", async ({
@@ -528,11 +576,27 @@ test("Governance console records policy, legal hold, independent request, and SC
       .getByRole("button", { name: "I saved the credential", exact: true })
       .click();
     const row = page.locator(".record-row").filter({ hasText: tokenName });
+    const revoked = page.waitForResponse(
+      (response) =>
+        /\/api\/v1\/governance\/scim-tokens\/[^/]+\/revoke$/.test(
+          response.url(),
+        ) && response.request().method() === "POST",
+    );
     await row.getByRole("button", { name: "Revoke", exact: true }).click();
+    const response = await revoked;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({
+      name: tokenName,
+      revoked: true,
+    });
     await expect(
       row.getByText("foundry.local · Revoked", { exact: true }),
     ).toBeVisible();
     await screenshot(page, "governance-policy-approval-light");
+    await page.reload();
+    await expect(
+      row.getByText("foundry.local · Revoked", { exact: true }),
+    ).toBeVisible();
   } finally {
     await api(page, "/governance/policies", "POST", { definition: {} });
   }
@@ -674,6 +738,18 @@ test("All expansion pages are accessible and fit desktop, tablet, mobile, and 20
 }) => {
   test.setTimeout(240000);
   await signIn(page);
+  // Exercise the populated workspace with a dedicated account so page scans
+  // don't share the preceding workload's per-principal request allowance.
+  const email = `browser-layout-${Date.now()}@foundry.local`;
+  const secret = randomBytes(24).toString("hex");
+  await api(page, "/members", "POST", {
+    name: "Browser accessibility reviewer",
+    email,
+    password: secret,
+    role: "Admin",
+  });
+  await page.context().clearCookies();
+  await signIn(page, email, secret);
   const pages = [
     ["teacher", "Generate with provenance"],
     ["simulations", "From scene to sample"],
@@ -743,4 +819,39 @@ test("All expansion pages are accessible and fit desktop, tablet, mobile, and 20
     ),
   ).toBeTruthy();
   await screenshot(page, "teacher-200-percent-dark");
+});
+
+test("Verified generation publishes exact quotas and reports coverage", async ({
+  page,
+}) => {
+  await signIn(page);
+  const data = await createDataset(page, "text", "Practice " + Date.now());
+  await page.goto("/generation");
+  await page
+    .getByLabel("Training dataset", { exact: true })
+    .selectOption(data.id);
+  await page.getByLabel("Sample count", { exact: true }).fill("12");
+  await page
+    .getByLabel("Seed", { exact: true })
+    .fill(String(Date.now() % 1000000));
+  await page
+    .getByRole("button", { name: "Save and estimate", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Generate verified samples", exact: true })
+    .click();
+  await expect(
+    page.getByText("12 verified · 0 repaired", { exact: true }),
+  ).toBeVisible({ timeout: 60000 });
+  await expect(page.getByLabel("addition samples")).toHaveAttribute(
+    "value",
+    "2",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  await screenshot(page, "verified-generation-mobile");
 });

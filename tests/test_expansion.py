@@ -367,12 +367,13 @@ def build(client, source=None, config=None, *, count=3, seed=None, modality="tex
         expected=202,
     )
     terminal = wait(client, run["id"], timeout=240)
-    assert terminal["status"] == "SUCCEEDED", terminal
+    assert terminal["status"] == "SUCCEEDED", terminal.get("error") or terminal
     return data, terminal["version"], recipe, terminal
 
 
 @pytest.mark.integration
-def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners):
+@pytest.mark.parametrize(("seed", "tokens"), [(17, 128), (42, 256)])
+def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners, seed, tokens):
     client = local_client
     catalog = client.get("/v1/providers/catalog").json()["items"]
     model = next(item for item in catalog if item["kind"] == "local.gguf")
@@ -398,8 +399,8 @@ def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners):
             "connection_id": connection["id"],
             "instructions": "Write one short instruction and answer about numbers.",
             "count": 1,
-            "max_output_tokens": 128,
-            "seed": 17,
+            "max_output_tokens": tokens,
+            "seed": seed,
         },
         count=1,
     )
@@ -407,7 +408,7 @@ def test_genuine_licensed_model_pipeline_and_revocation(local_client, owners):
     assert samples[0]["review_status"] == "UNREVIEWED_MODEL"
     assert samples[0]["payload"]["prompt"] and samples[0]["payload"]["response"]
     source = version["manifest"]["source_execution"]
-    assert source["usage"]["completion_tokens"] > 0
+    assert 0 < source["usage"]["completion_tokens"] <= tokens
     assert source["model"]["license"] == "Apache-2.0"
     assert source["external_cost_usd"] == 0
     assert "JSON schema" in source["verification"]
@@ -539,6 +540,7 @@ def test_real_agent_execution_and_expired_lease_fencing(local_client, versions_p
     assert result.returncode == 0, result.stderr
     completed = client.get(f"/v1/compute/jobs/{job['id']}").json()
     assert completed["status"] == "SUCCEEDED" and completed["attempt"] == 2
+    assert completed["error"] is None
     assert completed["result"]["verified_by_api"]
     post(client, f"/compute/agents/{agent['id']}/revoke", {}, expected=200)
     assert (
@@ -566,7 +568,11 @@ def test_search_diff_benchmark_import_comparison_and_saved_feedback(local_client
     result = client.get("/v1/search/samples", params={"q": "Example", "dataset_id": data["id"]})
     assert result.is_success and result.json()["items"], result.text
     holdout, holdout_version, _, _ = build(
-        client, count=3, seed=int(uuid.uuid4().hex[:7], 16), name="Independent synthetic holdout fixture"
+        client,
+        "generate",
+        holdout_config(3, "advanced"),
+        count=3,
+        name="Independent synthetic holdout fixture",
     )
     post(
         client,
@@ -621,6 +627,7 @@ def test_search_diff_benchmark_import_comparison_and_saved_feedback(local_client
         },
     )
     assert feedback["status"] == "DRAFT"
+    assert feedback["proposal"]["topic_weights"] == {"addition": 200, "multiplication": 200}
     approved = post(
         client,
         f"/feedback/{feedback['id']}/decision",
@@ -734,34 +741,70 @@ def test_scim_lifecycle_etags_role_limits_and_other_tenant_survives(local_client
     )
 
 
+def holdout_config(count, level):
+    # Ordinary integration jobs draw from a shared pool of two-operand sums.
+    # Reserve separate algebra bands for holdout fixtures and replay the exact config.
+    return {
+        "engine": "verified.text@1",
+        "seed": int(uuid.uuid4().hex[:7], 16),
+        "count": count,
+        "curriculum": {"topics": {"algebra": 1}, "difficulty": {level: 1}},
+    }
+
+
+@pytest.mark.security
+def test_reject_protection_after_existing_overlap(local_client):
+    config = holdout_config(2, "intermediate")
+    data, _, _, _ = build(local_client, "generate", config, count=2)
+    build(local_client, "generate", config, count=2)
+    error = post(
+        local_client,
+        f"/governance/datasets/{data['id']}",
+        {
+            "expected_revision": 1,
+            "action": "protect_holdout",
+            "note": "Overlapping material cannot be protected",
+        },
+        expected=403,
+    )
+    assert error["code"] == "HOLDOUT_ALREADY_CONTAMINATED"
+
+
 @pytest.mark.security
 def test_holdout_hidden_from_training_key_and_contamination_blocked(local_client):
     client = local_client
-    seed = int(uuid.uuid4().hex[:7], 16)
-    protected, version, _, _ = build(client, count=2, seed=seed, name="Protected held-out answers")
+    config = holdout_config(2, "expert")
+    protected, version, _, _ = build(client, "generate", config, count=2, name="Protected held-out answers")
+    key = post(client, "/api-keys", {"name": "Training reader", "scopes": ["datasets:read"]})
+    headers = {"Authorization": "Bearer " + key["secret"], "Idempotency-Key": uuid.uuid4().hex}
+    payload = {"version_id": version["id"]}
+    with httpx.Client(base_url="http://localhost:8000", headers=headers, trust_env=False) as reader:
+        created = reader.post("/v1/exports", json=payload)
+        assert created.status_code == 202
+        assert reader.post("/v1/exports", json=payload).json() == created.json()
     post(
         client,
         f"/governance/datasets/{protected['id']}",
         {"expected_revision": 1, "action": "protect_holdout", "note": "Only evaluators may view solutions"},
         expected=200,
     )
-    key = post(client, "/api-keys", {"name": "Training reader", "scopes": ["datasets:read"]})
     with httpx.Client(
         base_url="http://localhost:8000",
         headers={"Authorization": "Bearer " + key["secret"]},
         trust_env=False,
     ) as training:
+        assert training.post("/v1/exports", json=payload, headers=headers).status_code == 403
         assert training.get(f"/v1/datasets/{protected['id']}/samples").status_code == 403
         assert training.get(f"/v1/versions/{version['id']}/distribution").status_code == 403
         assert protected["id"] not in json.dumps(training.get("/v1/datasets?limit=100").json())
         assert (
-            training.get(
-                "/v1/search/samples", params={"q": "Example", "dataset_id": protected["id"]}
-            ).status_code
+            training.get("/v1/search/samples", params={"q": "x", "dataset_id": protected["id"]}).status_code
             == 403
         )
     target, project = dataset(client, "Contamination rejection target")
-    recipe = post(client, "/recipes", {"project_id": project, "definition": definition(count=2, seed=seed)})
+    spec = definition(count=2)
+    spec["nodes"][0]["config"] = config
+    recipe = post(client, "/recipes", {"project_id": project, "definition": spec})
     run = post(
         client,
         "/runs",

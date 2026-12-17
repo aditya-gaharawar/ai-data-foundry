@@ -4,9 +4,10 @@ from pathlib import Path
 from typing import Literal
 
 from jsonschema import Draft202012Validator, ValidationError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic import ValidationError as ModelError
 
+from .curriculum import Curriculum
 from .errors import Problem
 from .providers import ImageGenerateConfig, TeacherConfig
 from .security import canonical, digest
@@ -42,9 +43,21 @@ class Strict(BaseModel):
 
 
 class GenerateConfig(Strict):
-    engine: Literal["deterministic.text@1"] = "deterministic.text@1"
+    engine: Literal["deterministic.text@1", "verified.text@1"] = "deterministic.text@1"
     count: int = Field(default=100, ge=1, le=10000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
+
+    curriculum: Curriculum | None = None
+    feedback_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def plan(self):
+        if self.engine == "verified.text@1":
+            if self.curriculum is None:
+                self.curriculum = Curriculum()
+        elif self.curriculum is not None or self.feedback_id:
+            raise ValueError("Use verified.text@1 with a curriculum.")
+        return self
 
 
 class IngestConfig(Strict):
@@ -187,7 +200,7 @@ def quality_report(samples: list[dict], schema: dict, config: dict) -> dict:
         "invalid": invalid,
         "duplicates": duplicates,
         "duplicate_ratio": duplicates / max(total, 1),
-        "schema_coverage": 1.0,
+        "schema_coverage": (total - invalid) / total if total else 0.0,
         "checks": ["json_schema", "sha256_integrity", "exact_deduplication", "source_rights"],
         "limitations": ["No semantic, factuality, contamination, or PII model checks in this milestone."],
     }

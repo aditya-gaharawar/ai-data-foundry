@@ -1,9 +1,29 @@
 """Executed only by the pinned Blender binary with --factory-startup/--disable-autoexec."""
 
 import json
+import math
 import random
 import sys
 from pathlib import Path
+
+
+def drop_state(seconds, radius, gravity=9.81, restitution=0.6):
+    """Closed form free fall with instantaneous vertical impacts on a stationary floor."""
+    height = 0.75
+    impact = math.sqrt(2 * height / gravity)
+    if seconds < impact:
+        return radius + height - gravity * seconds**2 / 2, -gravity * seconds, 0
+    elapsed = seconds - impact
+    speed = gravity * impact * restitution
+    impacts = 1
+    while speed > 0.001:
+        flight = 2 * speed / gravity
+        if elapsed < flight:
+            return radius + speed * elapsed - gravity * elapsed**2 / 2, speed - gravity * elapsed, impacts
+        elapsed -= flight
+        speed *= restitution
+        impacts += 1
+    return radius, 0.0, impacts
 
 
 def main():
@@ -34,6 +54,8 @@ def main():
         scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.3, 0.3, 0.3, 1)
         if config["object_type"] == "cube":
             bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0.65))
+        elif config["object_type"] == "cylinder":
+            bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.5, depth=1, location=(0, 0, 0.65))
         else:
             bpy.ops.mesh.primitive_uv_sphere_add(
                 segments=24, ring_count=12, radius=0.6, location=(0, 0, 0.65)
@@ -54,6 +76,12 @@ def main():
         bpy.ops.object.camera_add(location=(3, -4, 3))
         camera = bpy.context.object
         camera.rotation_euler = (Vector((0, 0, 0.6)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+        if config["randomize"]:
+            camera.location.x += rng.uniform(-0.6, 0.6)
+            camera.rotation_euler = (
+                (Vector((0, 0, 0.85)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+            )
+            scene.world.node_tree.nodes["Background"].inputs[1].default_value = rng.uniform(0.35, 1.35)
         camera.data.lens = 50
         camera.data.sensor_width = 36
         scene.camera = camera
@@ -78,6 +106,26 @@ def main():
             scene.frame_set(frame_index + 1)
             obj.location.x = 0.15 * frame_index
             obj.rotation_euler.z = rng.random() * 0.3 + frame_index * 0.1
+            state = {"motion": "scripted"}
+            if config["motion"] == "drop":
+                t = frame_index / config["fps"]
+                z, v, hits = drop_state(
+                    t,
+                    0.6 if config["object_type"] == "sphere" else 0.5,
+                    config["gravity"],
+                    config["restitution"],
+                )
+                obj.location = (0, 0, z)
+                obj.rotation_euler.z = 0
+                state = {
+                    "motion": "drop",
+                    "gravity_m_s2": config["gravity"],
+                    "restitution": config["restitution"],
+                    "height_m": z,
+                    "velocity_z_m_s": v,
+                    "impacts": hits,
+                }
+            bpy.context.view_layer.update()
             identifier = f"scene_{scene_number:02d}_frame_{frame_index:02d}"
             rgb_file, scene_file = identifier + ".png", identifier + ".glb"
             output_node.file_slots[0].path = identifier + "_mask_"
@@ -93,6 +141,7 @@ def main():
             frames.append(
                 {
                     "joint_sample_id": identifier,
+                    "state": state,
                     "episode_id": f"scene_{scene_number:02d}",
                     "frame_index": frame_index,
                     "timestamp_seconds": frame_index / config["fps"],

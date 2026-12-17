@@ -68,6 +68,7 @@ import {
   WebhooksPage,
 } from "./settings";
 import { Button, ErrorNotice, Loading, Modal, useAction } from "./ui";
+import { Generation } from "./generation";
 import { TeacherStudio, SimulationStudio } from "./studios";
 import { ComputePage } from "./compute-page";
 import { EvaluationPage } from "./evaluation-page";
@@ -108,6 +109,7 @@ const navigation = [
     icon: FileText,
     group: "BUILD & MEASURE",
   },
+  { label: "Verified generation", href: "/generation", icon: Layers3 },
   { label: "Simulation Studio", href: "/simulations", icon: Box },
   { label: "Evaluations", href: "/evaluations", icon: ListChecks },
   { label: "Compute", href: "/compute", icon: Layers3 },
@@ -170,9 +172,12 @@ export function Console({ path }: { path: string[] }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["session"],
-    queryFn: async ({ signal }) => {
+    refetchOnWindowFocus: "always",
+    // A competing workspace 401 invalidates this query. Let the session
+    // probe finish on the wire while cancellation discards its stale result.
+    queryFn: async () => {
       try {
-        return await request<SessionInfo>("/auth/session", { signal });
+        return await request<SessionInfo>("/auth/session");
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return null;
         throw error;
@@ -331,12 +336,7 @@ function LoginPage() {
             Sign in <ArrowRight size={14} />
           </Button>
           <div className="login-disclaimer">
-            <span className="local-badge">LOCAL · DEMO DATA</span>
-            <p style={{ marginTop: 10 }}>
-              Use an account provisioned by your workspace administrator.
-              Development credentials are stored in your private local
-              configuration.
-            </p>
+            Need access? Contact your workspace administrator.
           </div>
         </form>
       </div>
@@ -538,7 +538,7 @@ function Workspace({
     page = <OverviewPage onCreate={() => setCreate(true)} />;
   else if (path[0] === "datasets")
     page = path[1] ? (
-      <DatasetDetail id={path[1]} />
+      <DatasetDetail key={path[1]} id={path[1]} />
     ) : projects.isPending ? (
       <Loading />
     ) : !projects.data ? null : !projects.data.items.length ? (
@@ -562,8 +562,9 @@ function Workspace({
   else if (path[0] === "workflows")
     page = path[1] ? <WorkflowEditor id={path[1]} /> : <WorkflowsPage />;
   else if (path[0] === "runs")
-    page = path[1] ? <RunDetail id={path[1]} /> : <RunsPage />;
+    page = path[1] ? <RunDetail key={path[1]} id={path[1]} /> : <RunsPage />;
   else if (path[0] === "developers") page = <ApiDocsPage />;
+  else if (path[0] === "generation") page = <Generation key={organization.id} />;
   else if (path[0] === "teacher") page = <TeacherStudio />;
   else if (path[0] === "simulations") page = <SimulationStudio />;
   else if (path[0] === "compute") page = <ComputePage />;

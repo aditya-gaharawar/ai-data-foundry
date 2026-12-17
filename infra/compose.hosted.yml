@@ -1,0 +1,57 @@
+name: foundry-${APP_ENV:?Choose staging or production}
+x-server: &server
+  image: foundry-api:${RELEASE_SHA:?Use the verified commit SHA}
+  build:
+    context: ..
+    dockerfile: infra/Python.Dockerfile
+  env_file: ${FOUNDRY_ENV_FILE:?Use an absolute path to the private environment file}
+  environment:
+    APP_ENV: ${APP_ENV}
+    AUTH_MODE: password
+    PYTHONDONTWRITEBYTECODE: "1"
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+services:
+  admin:
+    <<: *server
+    profiles: [admin]
+    command: ["python", "scripts/hosted_admin.py", "check"]
+  api:
+    <<: *server
+    restart: unless-stopped
+    command: ["uvicorn", "foundry.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/v1/health/ready', timeout=6)"]
+      interval: 20s
+      timeout: 8s
+      retries: 3
+  worker:
+    <<: *server
+    restart: unless-stopped
+    command: ["python", "-m", "foundry.worker"]
+    stop_grace_period: 2m
+    healthcheck:
+      test: ["CMD", "python", "scripts/hosted_admin.py", "worker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
+  web:
+    image: foundry-web:${RELEASE_SHA}
+    build:
+      context: ..
+      dockerfile: infra/Web.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

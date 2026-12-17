@@ -1,8 +1,62 @@
 name: Local core verification
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, production/foundry-hardening, production/generation-studio]
 permissions:
   contents: read
 jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scripts/release.sh
+      - run: APP_ENV=staging FOUNDRY_ENV_FILE=/dev/null bash scripts/release.sh build
+      - name: Verify hosted commands load inside the release image
+        run: |
+          docker run --rm --env-file infra/hosted.env.example \
+            -e APP_SECRET="$(openssl rand -hex 32)" -e S3_ACCESS_KEY=unused -e S3_SECRET_KEY="$(openssl rand -hex 32)" \
+            "foundry-api:$GITHUB_SHA" python scripts/hosted_admin.py --help
+          docker run --rm "foundry-api:$GITHUB_SHA" alembic heads
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm install -g pnpm@11.25.0
+      - run: python -m pip install uv==0.13.4
+      - run: python scripts/configure.py
+      - run: uv sync --frozen
+      - run: pnpm install --frozen-lockfile
+      - run: uv run ruff format --diff apps/api packages/sdk-python scripts tests
+      - run: make lint
+        if: success() || failure()
+      - run: make test
+        if: success() || failure()
+      - run: pnpm build
+        if: success() || failure()
+      - name: Check all Parquet training formats
+        run: uv run --with pyarrow==26.0.1 python scripts/check_parquet.py
+      - name: Compare equal-size training curricula
+        run: uv run python scripts/benchmark_generation.py
+      - name: Compare matched wording distributions
+        run: uv run python scripts/benchmark_transfer.py
+      - name: Compare curation on the original and current implementations
+        run: |
+          baseline=$(mktemp -d)
+          git archive e59b234076808d474963358ad5821cfdee721bfe apps/api | tar -x -C "$baseline"
+          PYTHONPATH="$baseline/apps/api" uv run python scripts/benchmark_curation.py | tee /tmp/before
+          PYTHONPATH="$PWD/apps/api" uv run python scripts/benchmark_curation.py | tee /tmp/after
+          test "$(wc -l < /tmp/after)" -eq 8
+          diff <(cut -d= -f4 /tmp/before) <(cut -d= -f4 /tmp/after)
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -14,27 +68,57 @@ jobs:
         with: {node-version: '24'}
       - run: npm install -g pnpm@11.25.0
       - run: python -m pip install uv==0.13.4
+      - uses: actions/cache/restore@v4
+        id: native-cache
+        with:
+          path: ~/.cache/uv
+          key: foundry-portable-v1-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
       - run: make bootstrap
       - name: Install pinned local test engines
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libxkbcommon0 libsm6 libxrender1 libxi6 libxxf86vm1 libgl1
           make local-model
+          uv run --no-sync python scripts/benchmark_answers.py
           uv run python scripts/setup_blender.py --env-output .local/blender.env
           cat .local/blender.env >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/uv
+          key: foundry-portable-v1-uv-${{ runner.os }}-py312-${{ hashFiles('uv.lock') }}
       - run: pnpm exec playwright install-deps chromium
+      - name: Replay isolated browser tasks
+        run: node scripts/browser_episodes.mjs "$RUNNER_TEMP/browser-episodes.jsonl" 8
       - name: Start real services
+        id: services
         run: |
           make dev > /tmp/foundry-dev.log 2>&1 &
           uv run python scripts/wait_ready.py
       - run: make lint
       - run: make test
+      - run: make test-load
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make test-integration
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make test-security
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make test-e2e
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: make smoke
+        if: "!cancelled() && steps.services.outcome == 'success'"
+      - run: make test-recovery
+        if: "!cancelled() && steps.services.outcome == 'success'"
+      - run: make scan-security
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: uv run python scripts/verify_fresh_database.py
+        if: "!cancelled() && steps.services.outcome == 'success'"
+      - run: uv run python scripts/stop.py
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - run: pnpm build
+        if: "!cancelled() && steps.services.outcome == 'success'"
       - name: Preserve screenshots
         if: always()
         uses: actions/upload-artifact@v4

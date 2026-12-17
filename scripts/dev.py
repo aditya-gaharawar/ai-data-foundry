@@ -16,6 +16,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     os.chdir(root)
     load_dotenv(root / ".env")
+    os.environ["FOUNDRY_RECEIVER_HOST"] = "127.0.0.1"
     os.environ["NEXT_TELEMETRY_DISABLED"] = "1"
     with supervisor_lock(root):
         check_ports((3000, 8000, 9100))
@@ -56,7 +57,7 @@ def main():
                     "uvicorn",
                     "foundry.api:app",
                     "--host",
-                    "0.0.0.0",
+                    "127.0.0.1",
                     "--port",
                     "8000",
                     "--no-access-log",

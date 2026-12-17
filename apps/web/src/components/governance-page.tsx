@@ -65,11 +65,8 @@ export function GovernancePage() {
   const approvals = useResource<Page<Approval>>("/governance/approvals");
   const erasures = useResource<Page<Erasure>>("/governance/erasures", true);
   const canProvision = organization.scopes.includes("members:manage");
-  const tokens = useResource<Page<Token>>(
-    "/governance/scim-tokens",
-    false,
-    canProvision,
-  );
+  const tokensPath = "/governance/scim-tokens";
+  const tokens = useResource<Page<Token>>(tokensPath, false, canProvision);
   const [pii, setPii] = useState("allow");
   const [licenses, setLicenses] = useState("");
   const [review, setReview] = useState(false);
@@ -87,6 +84,29 @@ export function GovernancePage() {
   const [secret, setSecret] = useState("");
   const [retention, setRetention] = useState<unknown>(null);
   const selected = datasets.data?.items.find((item) => item.id === datasetId);
+  async function revokeToken(id: string) {
+    await action.perform(async () => {
+      const result = await call<Token>(`${tokensPath}/${id}/revoke`, {
+        method: "POST",
+        body: {},
+      });
+      const queryKey = [organization.id, tokensPath];
+      await cache.cancelQueries({ queryKey, exact: true });
+      cache.setQueryData<Page<Token>>(
+        queryKey,
+        (page) =>
+          page && {
+            ...page,
+            items: page.items.map((token) =>
+              token.id === result.id
+                ? { ...token, revoked: result.revoked }
+                : token,
+            ),
+          },
+      );
+      await cache.invalidateQueries({ queryKey, exact: true });
+    });
+  }
   async function mutate<T>(path: string, body: unknown = {}) {
     const result = await action.perform(() =>
       call<T>(path, { method: "POST", body }),
@@ -534,7 +554,7 @@ export function GovernancePage() {
             className="panel-body"
             onSubmit={async (event) => {
               event.preventDefault();
-              const result = await mutate<Token>("/governance/scim-tokens", {
+              const result = await mutate<Token>(tokensPath, {
                 name: tokenName,
                 allowed_domain: domain,
               });
@@ -588,9 +608,7 @@ export function GovernancePage() {
                   <Button
                     variant="ghost"
                     busy={action.busy}
-                    onClick={() =>
-                      mutate(`/governance/scim-tokens/${item.id}/revoke`)
-                    }
+                    onClick={() => revokeToken(item.id)}
                   >
                     Revoke
                   </Button>

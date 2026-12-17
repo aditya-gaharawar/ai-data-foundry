@@ -122,6 +122,12 @@ def visible_condition(cls, p):
     )
     if cls in (Export, Benchmark, Evaluation, ComputeJob):
         return cls.version_id.in_(versions)
+    if cls is Feedback:
+        return cls.evaluation_id.in_(
+            select(Evaluation.id).where(
+                Evaluation.organization_id == p.organization_id, Evaluation.version_id.in_(versions)
+            )
+        )
     if cls is AnnotationTask:
         return cls.curation_id.in_(
             select(Curation.id).where(

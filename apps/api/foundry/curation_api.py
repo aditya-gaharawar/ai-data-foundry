@@ -1,8 +1,10 @@
 """Tenant-scoped human review API, sharing core authorization and idempotency."""
 
+import json
 from datetime import datetime
 
 from fastapi import Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -96,8 +98,7 @@ class AnnotationTaskOut(BaseModel):
 
 
 def register(app):
-    # Imported after core route initialization; execution modules never import the HTTP app.
-    from .api import DB, Auth, audit, commit, get, page, public, replay
+    from .request_data import DB, Auth, audit, commit, get, page, public, replay
 
     def editable(db, identifier, org):
         record = db.scalar(
@@ -130,6 +131,18 @@ def register(app):
                 409, "STALE_REVIEW", "This task changed. Refresh before submitting another decision."
             )
         return curation, task
+
+    def commit_task(db, request, task):
+        result = detail(db, task)
+        stored = {key: value for key, value in result.items() if key != "payload"}
+        return commit(db, request, result, 200, stored=stored)
+
+    def replay_task(db, p, task_id, cached):
+        task = get(db, AnnotationTask, task_id, p.organization_id)
+        curation = get(db, Curation, task.curation_id, p.organization_id)
+        result = json.loads(cached.body)
+        result["payload"] = source_samples(curation)[task.sample_index]["payload"]
+        return JSONResponse(content=result, status_code=cached.status_code)
 
     def detail(db, task):
         curation = get(db, Curation, task.curation_id, task.organization_id)
@@ -457,7 +470,7 @@ def register(app):
     def assign_annotation(task_id: str, body: TaskAssignment, request: Request, p: Auth, db: DB):
         p.require("annotations:review")
         if cached := replay(db, p, request, body.model_dump()):
-            return cached
+            return replay_task(db, p, task_id, cached)
         record, task = task_for_update(db, task_id, p.organization_id, body.expected_revision)
         if task.status in RESOLVED or task.status == "NEEDS_ADJUDICATION":
             raise Problem(409, "TASK_RESOLVED", "Only open review tasks can be assigned.")
@@ -477,12 +490,12 @@ def register(app):
         record.revision += 1
         audit(db, p, request, "annotation.assigned", task.id)
         db.flush()
-        return commit(db, request, detail(db, task), 200)
+        return commit_task(db, request, task)
 
     def decision(task_id, body, request, p, db, adjudicate=False):
         p.require("annotations:adjudicate" if adjudicate else "annotations:review")
         if cached := replay(db, p, request, body.model_dump()):
-            return cached
+            return replay_task(db, p, task_id, cached)
         record, task = task_for_update(db, task_id, p.organization_id, body.expected_revision)
         reviews = task_reviews(db, task)
         votes = latest_votes(reviews, task.round)
@@ -547,7 +560,7 @@ def register(app):
         record.revision += 1
         audit(db, p, request, "annotation.adjudicated" if adjudicate else "annotation.reviewed", task.id)
         db.flush()
-        return commit(db, request, detail(db, task), 200)
+        return commit_task(db, request, task)
 
     @app.post(
         "/v1/annotation-tasks/{task_id}/decision", tags=["Annotation"], response_model=AnnotationTaskOut
@@ -565,7 +578,7 @@ def register(app):
     def reopen_annotation(task_id: str, body: TaskReopen, request: Request, p: Auth, db: DB):
         p.require("annotations:adjudicate")
         if cached := replay(db, p, request, body.model_dump()):
-            return cached
+            return replay_task(db, p, task_id, cached)
         record, task = task_for_update(db, task_id, p.organization_id, body.expected_revision)
         if task.status == "EXCLUDED" or not body.note.strip():
             raise Problem(
@@ -592,4 +605,4 @@ def register(app):
         record.revision += 1
         audit(db, p, request, "annotation.reopened", task.id)
         db.flush()
-        return commit(db, request, detail(db, task), 200)
+        return commit_task(db, request, task)
