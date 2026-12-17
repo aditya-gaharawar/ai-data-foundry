@@ -5,10 +5,13 @@ import asyncio
 import hashlib
 import json
 import os
+import random
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import quantiles
 from tempfile import TemporaryDirectory
 
 import httpx
@@ -221,8 +224,13 @@ async def run(model, rank, workers, port, concurrency, destination, gsm8k=None, 
         headers=headers,
         timeout=90,
     ) as client:
+        started = time.monotonic()
+        latencies = []
+        generated = 0
 
         async def send(job):
+            nonlocal generated
+            sent = time.monotonic()
             async with asyncio.timeout(120), client.stream("POST", job["url"], json=job["body"]) as response:
                 response.raise_for_status()
                 raw = bytearray()
@@ -230,10 +238,22 @@ async def run(model, rank, workers, port, concurrency, destination, gsm8k=None, 
                     if len(raw) + len(chunk) > 65536:
                         raise ValueError("Oversized inference response")
                     raw.extend(chunk)
-            return {"custom_id": job["custom_id"], "response": {"status_code": 200, "body": json.loads(raw)}}
+            row = {"custom_id": job["custom_id"], "response": {"status_code": 200, "body": json.loads(raw)}}
+            _, usage = validated_response(row, model)
+            generated += usage["completion_tokens"]
+            latencies.append(time.monotonic() - sent)
+            return row
 
         result = await execute_shard(jobs, concurrency, send, destination, checkpoint)
-        return {**result, "rank": rank}
+        elapsed = time.monotonic() - started
+        return {
+            **result,
+            "rank": rank,
+            "elapsed_s": elapsed,
+            "new_completion_tokens": generated,
+            "completion_tokens_per_second": generated / elapsed if latencies and elapsed else None,
+            "p95_request_s": sorted(latencies)[(95 * len(latencies) - 1) // 100] if latencies else None,
+        }
 
 
 def score(model, paths, gsm8k=None, *, outcomes=None):
@@ -276,6 +296,19 @@ def score(model, paths, gsm8k=None, *, outcomes=None):
     }
 
 
+def paired_interval(clusters):
+    # Resample entire problems together, keeping translations correlated.
+    rng = random.Random(42)
+    pairs = [(sum(values), len(values)) for values in clusters.values()]
+
+    def draw():
+        sample = rng.choices(pairs, k=len(pairs))
+        return 100 * sum(delta for delta, _ in sample) / sum(n for _, n in sample)
+
+    limits = quantiles([draw() for _ in range(2000)], n=40, method="inclusive")
+    return [round(limits[i], 4) for i in (0, -1)]
+
+
 def compare(baseline, candidate, before, after, gsm8k=None):
     if baseline == candidate:
         raise ValueError("Supply distinct model revisions")
@@ -284,8 +317,11 @@ def compare(baseline, candidate, before, after, gsm8k=None):
     second = score(candidate, after, gsm8k, outcomes=right)
     groups = {}
     changed = []
+    clusters = {}
     for uid, lang, task, prompt in questions(baseline, gsm8k):
         old, new = left[uid], right[key(candidate, prompt)]
+        cluster = uid if gsm8k else task.identity()
+        clusters.setdefault(cluster, []).append(int(new) - int(old))
         if old != new:
             changed.append(
                 {
@@ -307,6 +343,8 @@ def compare(baseline, candidate, before, after, gsm8k=None):
         "baseline": first,
         "candidate": second,
         "delta_percentage_points": round(delta, 4),
+        "paired_bootstrap_95_pp": paired_interval(clusters),
+        "independent_problem_groups": len(clusters),
         "paired": groups,
         "changed": changed,
     }

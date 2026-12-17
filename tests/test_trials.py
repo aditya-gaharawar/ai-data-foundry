@@ -175,3 +175,24 @@ def test_paired_trial_shuffled_shards(tmp_path, trials):
         trials.compare("base", "candidate", before, after[:1])
     with pytest.raises(ValueError, match="distinct"):
         trials.compare("base", "base", before, before)
+
+
+def test_paired_interval_preserves_problem_clusters(trials):
+    assert trials.paired_interval({"a": [1, 1, 1], "b": [1]}) == [100, 100]
+    assert trials.paired_interval({"a": [1, 1, 1], "b": [-1, -1, -1]}) == [-100, 100]
+
+
+def test_gpu_command_is_local_and_bounded(trials, tmp_path):
+    from gpu_serve import command
+
+    with pytest.raises(ValueError):
+        command(tmp_path, "rev", 1, 32, 4096, 8000)
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "weights.safetensors").touch()
+    args = command(tmp_path, "rev", 2, 32, 4096, 8000)
+    assert args[args.index("--host") + 1] == "127.0.0.1"
+    assert "--enable-chunked-prefill" in args and "--trust-remote-code" not in args
+    assert args[args.index("--tensor-parallel-size") + 1] == "2"
+    for params in [(0, 32, 4096, 8000), (2, 999, 4096, 8000), (2, 32, 0, 8000)]:
+        with pytest.raises(ValueError):
+            command(tmp_path, "rev", *params)
