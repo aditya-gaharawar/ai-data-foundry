@@ -26,10 +26,34 @@ case "${1:-}" in
     "${compose[@]}" run --rm --no-deps admin alembic upgrade head
     "${compose[@]}" run --rm --no-deps admin alembic check
     ;;
+  validate)
+    [[ -z "$(git status --porcelain)" ]] || { echo "Validate from a clean checkout"; exit 1; }
+    for service in api worker web; do
+      image=foundry-api
+      if [[ "$service" == web ]]; then image=foundry-web; fi
+      container="$("${compose[@]}" ps -q "$service")"
+      expected="$(docker image inspect --format '{{.Id}}' "$image:$RELEASE_SHA")"
+      actual="$(docker inspect --format '{{.State.Running}} {{.Image}}' "$container")"
+      [[ "$actual" == "true $expected" ]] || { echo "$service release mismatch"; exit 1; }
+    done
+    "${compose[@]}" exec -T api python scripts/hosted_admin.py check
+    "${compose[@]}" exec -T worker python scripts/hosted_admin.py worker
+    "${compose[@]}" exec -T api alembic current --check-heads
+    python3 scripts/validate_release.py "http://127.0.0.1:${WEB_PORT:-3000}"
+    [[ "${FOUNDRY_HTTPS_ORIGIN:-}" == https://* ]] || { echo "Set FOUNDRY_HTTPS_ORIGIN"; exit 1; }
+    "${compose[@]}" exec -T api python -c '
+from foundry.config import settings
+import sys
+if settings().app_env != sys.argv[1] or sys.argv[2] not in settings().origins:
+    raise SystemExit("Environment or origin mismatch")
+' "$APP_ENV" "$FOUNDRY_HTTPS_ORIGIN"
+    python3 scripts/validate_release.py "$FOUNDRY_HTTPS_ORIGIN"
+    echo "Validated $APP_ENV at $RELEASE_SHA"
+    ;;
   start)
     "${compose[@]}" run --rm --no-deps admin python scripts/hosted_admin.py check
     "${compose[@]}" up --no-build -d --wait --wait-timeout 180 api worker web
     curl --max-time 10 --fail --silent --show-error "http://127.0.0.1:${WEB_PORT:-3000}/api/v1/health/ready"
     ;;
-  *) echo "Expected build, check, migrate, owner or start" >&2; exit 1 ;;
+  *) echo "Expected build, check, migrate, owner, start or validate" >&2; exit 1 ;;
 esac
