@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+config/name="Quassar Rigid Body Lab"
+
+[physics]
+common/physics_ticks_per_second=60
+3d/physics_engine="GodotPhysics3D"
+3d/default_gravity=9.81

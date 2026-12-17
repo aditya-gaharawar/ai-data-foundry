@@ -398,3 +398,9 @@ python scripts/benchmark_practice.py produced identical reports twice. Across fi
 - The comparator now checks targeted gains against both the baseline and the balanced control. Ties, regression, budget exhaustion and missing evidence cannot advance the campaign. Both arms count against data and evaluation budgets.
 - Fixed next-round preparation to use the promoted model digest from the approved result when the campaign reserved only the next baseline ID.
 - Ruff, `git diff --check`, and `make test` passed (133 passed, 57 deselected). Fixture coverage includes unequal receipt rejection, equal pack sizes, control ties, disjoint data and next-round budget/weight continuity. No paid jobs, deployments, or claims of measured model gains.
+
+### Quassar physics and game-engine data packs
+
+- Added a bounded offline pack builder and separate calibration-checked sensor capture importer. CPU reach/sort/vortex, Godot 4.8 rigid-body drop and Blender 4.3.2 perception ran from the same local entry point. The smoke pack contains three seed groups, 15 engine episodes (including three rendered scenes), nine RGB/mask/GLB sets, and 34 checksummed files.
+- Verified mass conservation and energy decay, arm target/placement, Godot acceleration/bounce/settling, Blender file/mask/calibration shape and the final inventory. Blender labels come from the existing analytic drop model, not Godot.
+- Ruff and `make test` passed (135 passed, 57 deselected). Sensor ingest was tested with synthetic fixtures; no authentic capture, physical hardware validation, production deployment, or live training was performed.

@@ -34,6 +34,7 @@ Open **Verified generation** to build multilingual practice sets, review estimat
 [Student practice](docs/runbooks/generation.md#student-practice) turns validation results into reviewed practice by skill, language and difficulty. You can also create a balanced supplement offline without running a model.
 
 [Quassar research loop](docs/runbooks/research-loop.md) coordinates diagnosis, reviewed practice generation and paired evaluation across bounded rounds. It makes no live provider calls.
+[Physics datasets](docs/runbooks/physics-datasets.md) exports robotics, fluids, game-engine rigid bodies and rendering in provenance-labeled packs, and imports calibrated sensor logs separately.
 
 [Student datasets and distillation](docs/runbooks/distillation.md) supports the existing verified generator, licensed OpenAI-compatible teachers and approved batch outputs. After a verified run, expand **Prepare student training data** for the signed download and local commands. To create a multilingual dataset without any model calls, run the following after bootstrap.
 
